@@ -1,0 +1,85 @@
+# Combat: auto-attacks and the damage pipeline
+
+> **Phase:** `combat` (`AutoAttackSystem`, `ProjectileSystem`, `AreaSystem`); damage itself is applied in `effects` via `DamageService`
+> **Location:** `shared/src/sim/combat/` · **Related:** [abilities](abilities.md), [status-effects](status-effects.md), [triggers](triggers.md)
+
+## Purpose
+- Auto-attacks for every unit.
+- Projectile and area runtime, shared by attacks and abilities.
+- The **only** code path that reduces HP (`DamageService`) or restores it (`HealService`).
+
+## Components
+
+| Component | Data | Synced |
+|---|---|---|
+| `AutoAttack` | `kind: 'melee' \| 'ranged'`, `projectileVisual?`, `windupFrac` (e.g. 0.3) | `kind` |
+| `AttackState` | `target?: EntityId`, `phase: 'idle' \| 'windup' \| 'recovery'`, `phaseEndsAt: number` (tick, fractional, see below) | `phase`, `target` (animation) |
+| `Projectile` | `source`, `origin: {kind,id}`, `level`, `target?: EntityId` (homing) or `dir`, `speed`, `radius`, `maxDistance`, `travelled`, `pierce`, `hitSet`, `onHit: EffectDef[]` | position via `Position`; `visual` |
+| `Area` | `source`, `origin`, `shape`, `activatesAt`, `expiresAt`, `interval`, `nextPulseAt`, `effects`, `filter` | shape, timings, visual |
+| `ShieldInstances` | `list: { amount, expiresAt, source }[]` | sum as `Health.shield` |
+| `DamageLog` | ring buffer of `{ source, amount, tick }` (bosses, heroes) | no |
+
+## Auto-attack loop (`AutoAttackSystem`)
+1. **Picking a target:**
+   - **Players:** an `attack` intent sets the target. `attackMove` and idle auto-acquire pick the nearest valid enemy within `attackRange + acquireBonus` via `selectTargets` (DRY with abilities).
+   - **AI:** its brain sets the `attack` intent.
+2. **Out of range:** set a movement goal toward the target (movement handles it next tick).
+3. **In range and `canAttack`:** enter `windup` for `period × windupFrac`, where `period = 1 / attackSpeed` seconds. Emit `attackStarted`.
+4. **End of windup:** melee enqueues a `damage` effect `{ amount: { ratios: { attackDamage: 1 } }, damageType: 'physical', isAttack: true }`. Ranged spawns a `Projectile` carrying the same effect. Then `recovery` for the rest of the period.
+5. A move intent, a stun or disarm, or a target becoming invalid during windup cancels the attack (animation cancel). Recovery can't be skipped.
+
+**Sub-tick attack timing:** `phaseEndsAt` is a fractional tick, and leftover time carries over to the next attack, so high attack speeds don't round to whole ticks. At 3.0 attacks per second, the period is 6.67 ticks.
+
+## Projectiles and areas
+- `ProjectileSystem`: move by `speed × dt`. For collision, homing projectiles check distance to their target; skillshots test the swept circle against the spatial index (filtered by `canInteract`). On a hit, enqueue `onHit` effects with `target = hit unit`, and destroy the projectile unless pierce is left. Projectiles expire at `maxDistance`.
+- `AreaSystem`: at `activatesAt` (the telegraph delay), apply `effects` to the units inside, filtered. If `interval` is set, pulse until `expiresAt`. Areas are used for telegraphed boss slams, ground zones and auras.
+- Both are **spawned only by effects** (`spawnProjectile`, `spawnArea`). Attacks and abilities share them (DRY).
+
+## Damage pipeline (`DamageService.apply`)
+
+```
+1. amount = evaluateScalar(effect.amount, sourceCtx)
+2. if isAttack: crit roll (ctx.rng) → × critMultiplier
+3. if target lacks `damageable` (invulnerable) → stop (emit nothing)
+4. amount ×= (1 + source.damageAmp) × (1 − target.damageReduction)
+5. mitigation:   physical → × mitigate(armor);  magic → × mitigate(magicResist);  true → none
+                 mitigate(r) = r ≥ 0 ? 100 / (100 + r) : 2 − 100 / (100 − r)
+6. shields absorb (soonest-expiring first) → emit shieldAbsorbed
+7. hp −= remaining; DamageLog.push; emit damageDealt
+8. if isAttack && source.lifesteal > 0 → HealService.apply(source, dealt × lifesteal)
+9. fire triggers: source.onDamageDealt, target.onDamageTaken, (isAttack) source.onAttackHit   → may enqueue effects
+10. if hp ≤ 0 and not already dying → mark `Dying { killer: source }` (DeathSystem handles it in phase `death`)
+```
+
+- Damage types: `'physical' | 'magic' | 'true'`.
+- `mitigate` is a pure function, tested in isolation.
+- `HealService.apply`: skips dead units, clamps to `maxHp`, emits `healed` (score counts healing on allies).
+- **Kill credit:** `Dying.killer` is the last damaging **unit**. Summons credit their owner, and damage from areas and projectiles credits their `source`. Boss participation is computed from the `DamageLog` share ([match-director score](match-director.md#score)).
+
+## Death (phase `death`, summary; rewards in [progression](progression.md))
+`DeathSystem`: for each unit with `Dying`:
+- emit `unitDied`
+- remove statuses (except permanent ones on heroes), clear casts and attacks
+- heroes get a `Dead { respawnAt }` component
+- creeps and summons are destroyed
+
+The client plays the topple animation from the event, keeping a short-lived "ghost" view.
+
+## Events
+Emits `attackStarted`, `damageDealt`, `healed`, `shieldAbsorbed`; `unitDied` (death phase).
+
+## Extension points
+- A new damage type means adding it to the union plus its mitigation rule in one function.
+- On-hit effects come from **triggers** (items, passives), never by editing `AutoAttackSystem`.
+
+## Tests
+- `mitigate` table, including negative armor.
+- Crit uses the seeded RNG: the same seed gives the same crit sequence.
+- Shields absorb before HP and expire on time. Invulnerability blocks damage and triggers.
+- Melee attack cancelled by a stun during windup deals no damage.
+- High attack speed has the correct number of attacks over 10 s (fractional carry).
+- Skillshot pierce hits each unit at most once.
+
+## Open questions
+- Should creeps be able to crit? (*draft: no, heroes only*)
+- Should allied area effects ever hit the caster's own team (friendly fire)? (*draft: never*)

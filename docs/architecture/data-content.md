@@ -1,0 +1,117 @@
+# Data and content
+
+> Location: `packages/shared/src/data/`. All content and **every balance number** lives here ([principles](principles.md#1-single-sources-of-truth-dry)).
+
+## Goals
+- Add a hero, creep, item or status **without touching core code** (OCP).
+- Content is plain typed TS objects, which are easy to generate with AI and easy to review in diffs.
+- Mistakes are caught at **compile time** (types) or at **load/test time** (cross-reference validation), never mid-match.
+
+## Layout
+
+```
+data/
+  ids.ts                # branded id types + helpers
+  scalar.ts             # Scalar type + evaluateScalar()
+  stats.ts              # StatId list, defaults, clamps
+  heroes/
+    runeguard.ts        # hero def + its abilities + its statuses (co-located)
+    voltshot.ts
+    index.ts            # explicit list of heroes (no glob magic)
+  creeps/  bosses/  items/  statuses/   # shared statuses (stun, slow, …)
+  rounds.ts  duels.ts  score.ts  progression.ts  scaling.ts
+  visuals.ts            # visualId → procedural recipe or GLB path (rigid-part models)
+  registry.ts           # buildRegistry(): compile + validate
+```
+
+## Definitions
+Definitions use `as const satisfies` so ids stay literal types and shapes are checked:
+
+```ts
+export const shockMine = {
+  id: 'voltshot.shock-mine' as AbilityId,
+  slot: 'W',
+  targeting: { kind: 'point' },
+  range: { base: 8 },
+  cost: { base: 50, perLevel: 2 },
+  cooldown: { base: 12, perLevel: -0.15, min: 7 },  // seconds in data → ticks in registry
+  castTime: 0.2,
+  effects: [
+    { type: 'spawnArea', shape: { kind: 'circle', radius: 2 }, delay: 0.8,          // arming delay = telegraph
+      effects: [{ type: 'select', selector: { kind: 'areaContents', filter: { team: 'enemy' } },
+                  effects: [
+                    { type: 'damage', damageType: 'magic', amount: { base: 30, perLevel: 6, ratios: { abilityPower: 0.6 } } },
+                    { type: 'applyStatus', status: 'status.root', duration: { base: 1 } },
+                  ] }] },
+  ],
+  visual: { castPreset: 'castForward', vfx: 'vfx.shock-mine' },
+} as const satisfies AbilityDef;
+```
+
+### Ids
+- Branded string ids (`HeroId`, `AbilityId`, `StatusId`, `ItemId`, `CreepId`, `BossId`, `VisualId`), namespaced by owner: `'voltshot.shock-mine'`, `'status.stun'`, `'item.swiftstep-greaves'`.
+- Ids are **stable**: they appear in sync and in replays. Renaming an id is a migration, not a refactor.
+
+### Scalar: numbers that scale
+```ts
+interface Scalar {
+  base?: number;                             // flat part (default 0)
+  perLevel?: number;                         // × level (team level for heroes, spawn round for enemies)
+  ratios?: Partial<Record<StatKey, number>>; // × source's final stat
+  min?: number; max?: number;                // clamps (required when perLevel < 0)
+}
+// value = clamp(base + perLevel × level + Σ ratio × stat, min, max)
+evaluateScalar(s, { level, stats }): number
+```
+- Used for damage, heal, shield, cooldown, cost, range, duration and anything else that scales. There is one evaluator (DRY).
+- There are **no ability ranks** ([ADR 0008](../adr/0008-team-xp-level-scaled-abilities.md)). Abilities get stronger through `perLevel` and `ratios`. Example (owner's): `damage = 5 × level + attackDamage` → `{ perLevel: 5, ratios: { attackDamage: 1 } }`.
+- **No formula strings and no `eval`.** If something needs more than a Scalar, it's a new effect type or a `script`.
+
+## Registry: compile then validate
+`buildRegistry(rawData): DataRegistry` runs once per process, and once in tests:
+
+1. **Compile:**
+   - seconds → ticks (`secondsToTicks`, rounded, minimum 1 for non-zero values)
+   - `StatKey` strings → numeric `StatId` indices
+   - freeze everything (`Object.freeze`, deep)
+2. **Validate** (throws an aggregated error listing every problem):
+   - Every referenced id exists (statuses in `applyStatus`, abilities in items and AI, visuals, creeps in rounds).
+   - A Scalar that decreases with level (`perLevel < 0`) has a `min`. Cooldowns, durations and ranges stay positive at levels 1–100 (sampled).
+   - No status applies itself in its own `onApply` trigger without `maxDepth`. Trigger cycles are detected with a graph check.
+   - Every hero has Q, W, E, R and a passive. R has `unlockLevel`. Every boss phase threshold is in decreasing order.
+   - Every number is finite and inside the stat clamps.
+3. Expose a read-only `DataRegistry` interface:
+
+```ts
+interface DataRegistry {
+  hero(id: HeroId): CompiledHeroDef;
+  ability(id: AbilityId): CompiledAbilityDef;
+  status(id: StatusId): CompiledStatusDef;
+  item(id: ItemId): CompiledItemDef;
+  creep(id: CreepId): CompiledCreepDef;
+  boss(id: BossId): CompiledBossDef;
+  rounds(): readonly CompiledRoundDef[];
+  visual(id: VisualId): VisualDef;
+  tuning: CompiledTuning;   // score weights, xp curve, scaling, duel rules, share radius…
+}
+```
+
+The client uses the same registry for tooltips, ranges and aim indicators, so it never hard-codes numbers.
+
+## Adding content (recipes)
+
+**New hero:**
+1. Create `data/heroes/<hero>.ts`: the hero def (base stats, growth, attack type, abilities, passive status) plus its abilities and statuses.
+2. Add the hero to `heroes/index.ts`.
+3. Add a visual: a GLB with provenance ([rendering-animation](systems/rendering-animation.md)) or a procedural recipe.
+4. Run `pnpm test`. Data validation and the hero smoke scenario run automatically for every hero.
+
+**New creep:** a creep def (stats, attack, abilities with AI usage rules), a procedural visual recipe, and a reference from `rounds.ts`.
+
+**New item:** an item def (cost, modifiers, optional passive status, optional active ability, recipe components), added to `items/index.ts`.
+
+**New mechanic** (the data can't express it): add an effect, trigger, selector or behavior tree node type plus its handler, as described in the relevant system doc. Prefer that over a `script` effect.
+
+## Open questions
+- Hot reload of data in dev (server restart vs live registry swap)? (*draft: restart*)
+- Should designers ever edit JSON/sheets instead of TS? If so, generate TS from sheets; keep TS as the source of truth.

@@ -1,0 +1,172 @@
+# Movement, pathfinding, crowd avoidance and collision
+
+> **Phase:** `movement` (`OccupancySystem`, `FlowFieldSystem`, `PathSystem`, `EngagementSlotSystem`, `SteeringSystem`, `ForcedMotionSystem`, `IntegrateSystem`, `CollisionSystem`, `SpatialIndexSystem`)
+> **Location:** `shared/src/sim/movement/`. This code is also used by the client `Predictor`, so it must stay pure ([networking](../networking.md#prediction-and-reconciliation)).
+
+## Purpose
+Move heroes and enemies around the 2D arena plane so that **no two units occupy the same spot**:
+- Units **collide**.
+- Units **path around each other**, so they don't grind against blockers.
+- Units **spread out** around a target instead of stacking on one point.
+
+Movement also provides the single `SpatialIndex` used by every proximity query (DRY).
+
+The v1 arena has no static obstacles. The **units themselves are the obstacles**, so pathfinding is required from day one.
+
+## Layers (from strategic to physical)
+
+| Layer | Problem it solves | Used by |
+|---|---|---|
+| 1. **Occupancy cost grid** | Where units currently stand (soft cost, not hard blocking) | A*, flow fields |
+| 2. **A\*** on the nav grid + occupancy | Route a hero around crowds and bosses to a clicked point | Heroes (`moveTo`, `follow`) |
+| 3. **Flow field** + occupancy | Route hundreds of creeps toward heroes around each other and the boss, without per-creep A* | Creeps, AI seeking |
+| 4. **Engagement slots** | Spread melee attackers on a ring around their target, instead of all aiming at its centre | Melee creeps, melee heroes |
+| 5. **Local avoidance** (steering) | Moving units sidestep each other before touching | Everyone |
+| 6. **Collision resolution** | A hard guarantee of no overlap | Everyone |
+
+Each layer is its own system (SRP). Layers 1–4 sit behind the `Navigation` interface, so callers just ask for "the next waypoint" (DIP).
+
+## Components
+
+| Component | Data | Synced |
+|---|---|---|
+| `Position`, `Facing` | see [ecs](../ecs.md#component-catalogue) | yes |
+| `Motion` | `vx, vy` (current velocity), `goal: MoveGoal \| null`, `stuckTicks` | no (clients interpolate positions) |
+| `Path` | `points: Float32Array`, `index`, `goalCell`, `plannedAt` | no |
+| `EngagementSlot` | `target`, `angle`, `radius` | no |
+| `ForcedMotion` | `kind: 'dash' \| 'knockback' \| 'pull'`, `dx, dy, speed, remaining, onArrive?, passThrough?, hitSet` | `kind` (animation, prediction pause) |
+| `Collider` | `radius, mass, layer` | `radius` |
+| `Steering` (tuning) | `avoidanceWeight`, `separationWeight`, `arriveRadius`, `lookAhead` | no |
+
+```ts
+type MoveGoal =
+  | { kind: 'point'; x: number; y: number }                 // moveTo → A*
+  | { kind: 'dir'; dx: number; dy: number }                  // joystick → direct + avoidance
+  | { kind: 'follow'; target: EntityId; range: number }      // attack/cast approach → A* (heroes) / slot (melee)
+  | { kind: 'flow' };                                        // creeps seeking → flow field
+```
+`IntentIngestSystem` and the AI translate intents into a `MoveGoal`. Combat and casting set a `follow` goal when the target is out of range.
+
+## Map representation
+
+```ts
+interface ArenaMap {                         // data/maps/arena.ts — shared by server, predictor, renderer
+  cellSize: number;                          // 0.5 units (draft)
+  zones: { id: ZoneId; shape: ConvexShape; spawnPoints: Record<string, Vec2> }[];   // 'arena', 'duel'
+  blocked?: CellRect[];                      // static obstacles — none in v1, supported for later
+}
+interface Navigation {
+  nextWaypoint(unit: EntityId, out: Vec2): boolean;   // false = no goal / arrived
+  requestPath(unit: EntityId, goal: Vec2): void;      // queued, budgeted
+}
+```
+- **NavGrid:** a static walkable mask (inside the zone shape, minus `blocked`) plus a zone id per cell. About 80×80 cells for the arena and a small grid for the duel arena.
+- The floor and boundary meshes are generated from the same map data (DRY).
+
+## Algorithms
+
+### 1. Occupancy cost grid (`OccupancySystem`)
+- At the start of `movement`, the grid is rebuilt from the previous tick's spatial index.
+- Each unit stamps its footprint (`radius + clearance`) into a `Float32Array` cost layer:
+
+  | Unit | Cost |
+  |---|---|
+  | Stationary unit | `occupiedCost` (high) |
+  | Moving unit | `movingCost` (low: it will probably move away) |
+  | Boss, or `mass = ∞` | `blockedCost` (effectively impassable) |
+
+- A unit ignores its own stamp. Allies and enemies use the same costs (*draft*).
+- Cost is O(units × footprint cells), well under 1 ms.
+
+### 2. A* for heroes (`PathSystem`)
+- 8-neighbour moves with no corner cutting and an octile heuristic. Cell cost = `1 + occupancy`. The path is smoothed by line-of-sight string-pulling (a cell counts as "clear" below a cost threshold).
+- **Replan triggers:** the goal cell changes; the next segment's occupancy rises above the threshold (a crowd formed ahead); `stuckTicks > 6`; or every 10 ticks while a `follow` target moves.
+- **Budget:** at most 8 path requests per tick (FIFO queue, with heroes prioritised over summons). A waiting unit steers straight toward its goal using avoidance.
+- `moveDir` (joystick) skips A*: the player steers directly, and avoidance plus collision handle contact.
+
+### 3. Flow fields for creeps (`FlowFieldSystem`)
+- One field per zone: a multi-source Dijkstra from every living hero's cell, using cell cost = `1 + occupancy`. Every cell gets a direction toward the cheapest neighbour.
+- Rebuilt every 5 ticks (*draft*), staggered between zones. O(cells), so it's cheap.
+- Creeps sample their cell's direction (bilinear blend with neighbours to avoid zig-zag). Because the cost includes occupancy, creeps naturally **flow around** a clump and **surround** heroes instead of queuing behind each other.
+
+### 4. Engagement slots (`EngagementSlotSystem`)
+- Every potential melee target has a ring of slots at `targetRadius + attackerRadius + attackRange × 0.8`, spaced by attacker diameter.
+- A melee unit that engages a target **claims the nearest free slot**. Its `follow` goal becomes the slot position, not the target's centre.
+- When a ring is full, extra attackers wait on an outer ring, or the AI retargets ([enemy-ai](enemy-ai.md)).
+- Slots are recomputed when the target moves more than 1 unit, and released on death or disengage.
+- Ranged units don't use slots; they hold `preferredRange` and rely on avoidance.
+
+### 5. Steering with local avoidance (`SteeringSystem`)
+```
+desired   = dirTo(navigation.nextWaypoint) × moveSpeed      // or joystick dir / flow dir
+avoid     = predictiveAvoidance(neighbours, lookAhead)       // time-to-collision; steer to the side with more room
+separate  = separation(neighbours within radius sum + margin)
+velocity  = clampLength(desired + avoid × avoidanceWeight + separate × separationWeight, moveSpeed)
+arrive: scale down inside arriveRadius;   if !canMove: velocity = 0
+```
+- Neighbours come from `SpatialIndex.queryCircle` (same zone only).
+- **Predictive avoidance** (simplified velocity-obstacle approach): for each neighbour whose predicted closest approach within `lookAhead` (0.5 s) is less than the radius sum, push sideways, perpendicular to the relative velocity. Use a consistent side preference (right-hand rule) so two units don't dance.
+- Heroes get no acceleration (responsiveness). Creeps lerp velocity by 0.5 for softer crowd motion.
+- `stuckTicks` counts ticks with < 20% of desired displacement. It triggers a replan or a slot change.
+
+### Forced motion (`ForcedMotionSystem`)
+- Dashes, knockbacks and pulls ignore steering and `root`, stop at the zone boundary and at blocked cells, and **do** collide with units (they are pushed out at the end).
+- `unstoppable` units ignore enemy-applied forced motion.
+- `passThrough` effects are applied once per unit crossed (`hitSet`). `onArrive` effects are enqueued at the end.
+
+### 6. Integration and collision
+- `IntegrateSystem`: `pos += velocity × dt`, then clamp to the zone shape and walkable cells (wall sliding). Facing turns toward the velocity or the attack/cast target.
+- `CollisionSystem`: circle vs circle pushout via the spatial index, **weighted by mass**:
+
+  | Unit | Mass |
+  |---|---|
+  | Boss | ∞ (never moves from pushes) |
+  | Hero | 3 |
+  | Brute | 3 |
+  | Creep | 1 |
+
+  It runs 2–3 iterations per tick, then re-clamps to the zone. This is the **hard no-overlap guarantee**: avoidance makes contact rare, and collision makes overlap impossible.
+- **Zone rule:** units only collide with units in the same zone (duel isolation).
+
+### Spatial index (`SpatialIndexSystem`)
+- A uniform hash grid (2-unit buckets). It is **rebuilt once per tick** at the end of the movement phase.
+- API (allocation-free, callers pass an output array):
+  ```ts
+  interface SpatialIndex {
+    queryCircle(x: number, y: number, r: number, out: EntityId[]): number;   // returns count
+    querySegment(ax: number, ay: number, bx: number, by: number, width: number, out: EntityId[]): number;
+  }
+  ```
+- Used by occupancy, avoidance, collision, selectors ([abilities](abilities.md)), projectiles, AI perception, the gold share radius and auto-acquire.
+- Entities moved later in the same tick (forced motion during `effects`) are slightly stale until the next tick. That is acceptable at 50 ms.
+
+## Prediction note
+The client `Predictor` runs steering, avoidance and collision against **interpolated** neighbours, and A* against an occupancy grid built from the mirror. Results can differ slightly from the server; reconciliation corrects small errors smoothly ([networking](../networking.md#prediction-and-reconciliation)). Joystick movement (no A*) predicts most accurately, which suits mobile, the primary platform.
+
+## Performance budget (*draft*)
+With 5 heroes and 250 creeps, the whole movement phase must take ≤ 2 ms p95 on the server:
+- occupancy < 0.3 ms
+- one flow field < 0.5 ms
+- A* ≤ 8 requests × 0.1 ms
+- avoidance and collision < 0.8 ms
+
+Covered by the sim benchmark ([testing](../testing.md#perf-benchmark)).
+
+## Extension points
+- **Static obstacles** (post-v1): add `blocked` cells in map data. A*, flow fields and clamping already respect them, so no code changes.
+- **New goal kind:** a `MoveGoal` member plus its direction function.
+- **Avoidance model:** swap `predictiveAvoidance` for full RVO2 behind the same steering function if crowds still jam.
+
+## Tests
+- A*: optimal length on fixture grids, no corner cutting, routes **around** a stationary crowd and around a boss, replans when a crowd forms on the path.
+- Flow field: points toward the nearest hero. 30 creeps approaching one hero **spread around it** (angular coverage above a threshold) instead of queuing in a line.
+- Engagement slots: 8 melee creeps on one hero occupy distinct slots. Overflow attackers wait or retarget. Slots are released on death.
+- Avoidance: two units walking head-on pass each other without stopping. Neither does a stop-start dance (right-hand rule).
+- Collision: after any tick, no two units in the same zone overlap by more than 2% of their radius sum. A boss is never displaced.
+- A dash stops at the zone edge, `passThrough` hits each unit once, and a root blocks walking but not a dash.
+- Determinism: the same intents give the same positions (hash) across runs.
+- Predictor parity: the same `moveDir` sequence with no neighbours gives the same position on client and server.
+
+## Open questions
+- Should heroes block each other fully, or have soft collision with allies? (*draft: full collision, but ally hero mass is low so they push through gently*)
+- Should creeps be able to push heroes (body-blocking as a threat)? (*draft: yes, through mass weighting; heroes are 3× heavier*)

@@ -1,0 +1,55 @@
+# Controls and UX
+
+> Player-facing input and HUD. Implementation: [client.md](../architecture/client.md). CLAUDE.md "Mobile-first rules" apply.
+
+## Principles
+- **Touch first.** Every action works with thumbs in landscape. Mouse and keyboard is a second mapping of the **same intents**.
+- **Readable at phone size:** big shapes, strong silhouettes (stylized fantasy/sci-fi, in the vein of Heroes of the Storm), team-coloured ground rings under units, minimal text during combat.
+- **Telegraphs over twitch:** danger is shown early on the ground. 20 Hz netcode plus touch input can't reward split-second reactions.
+
+## Control mapping
+
+| Action | Mobile (landscape) | Desktop |
+|---|---|---|
+| Move | Virtual joystick, left thumb (floating: appears where touched) | Right-click ground (path to point); optional WASD |
+| Auto-attack | Automatic on the nearest enemy in range while idle; tap an enemy to focus | Right-click enemy; A-move |
+| Ability Q/W/E/R | Tap = **quick-cast** (auto-target: nearest/best in range). Drag from the button = **aim**, release to cast, drag to the cancel zone to abort. | Q/W/E/R. Smart-cast (instant at cursor) or normal (show indicator, click to confirm), selectable in settings |
+| Item active | Item buttons above the ability cluster | Keys 1–6 |
+| Shop | Shop button (Prep only) | B |
+| Camera | Locked on own hero; spectate toggle in duels | Space = recenter; optional free cam with edge pan |
+| Ping (later) | Long-press the minimap or a world position | Alt + click |
+
+**Aim assist (mobile):** quick-cast picks a target with a shared selector: unit abilities take the lowest-HP enemy in range, area abilities the densest enemy cluster in range. Direction abilities aim at the nearest enemy, or straight ahead if none is in range.
+
+## HUD layout (landscape phone)
+
+```
+┌───────────────────────────────────────────────────────────────┐
+│ [Round 7/12] [Team Lv 9 ▓▓▓░]    [Wave: 23 left]   [≡] [⚙]   │
+│ [ally portraits ×4: HP bars]                                  │
+│                                                               │
+│                    (world: hero, creeps,                      │
+│                     floating HP bars, status icons)           │
+│                                                               │
+│                                              [i1][i2][i3]     │
+│   ( joystick )                          [Q]  [W]              │
+│                                       [E]   [ R ]   [⚔]       │
+│ [gold 1,250]                                                  │
+└───────────────────────────────────────────────────────────────┘
+```
+
+- Touch targets are at least 44 px. Ability buttons are about 64 px, the ultimate about 80 px.
+- Safe-area insets are respected. Portrait shows a "rotate your device" prompt.
+- Cooldowns are shown as a radial sweep plus seconds. Out-of-mana is greyed out with a blue tint.
+
+## Feedback
+- Damage numbers: pooled, short, and colour-coded by type (physical, magic, true, heal). Crits are bigger.
+- Hit flash on the model, plus a flinch preset ([rendering-animation.md](../architecture/systems/rendering-animation.md)).
+- Telegraphs: ground decals that fill up over the cast time. Red for enemy, team colour for allies.
+- Audio: punchy fantasy/sci-fi sounds (impacts, arcane hums, energy zaps). Audio is unlocked on the first touch.
+- Team level-up: a short banner plus a glow on every hero. No action needed (abilities scale automatically).
+
+## Open questions
+- Should mobile have an optional "tap to move" mode in addition to the joystick?
+- Do we need a minimap? The arena is small, so probably not (*draft: no*).
+- Should mobile auto-attack be automatic (*draft*) or need a dedicated attack button only?
