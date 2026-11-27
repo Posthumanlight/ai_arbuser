@@ -92,7 +92,7 @@ Components are defined next to the system that owns them (cohesion). Each system
 |---|---|---|
 | `Position` | `x, y` | yes, quantized |
 | `Facing` | `angle` | yes, quantized to a byte |
-| `Collider` | `radius, mass, layer` | radius only |
+| `Collider` | `radius` (no mass) | radius |
 | `Team` | `team: 'heroes' \| 'enemies' \| 'neutral'` | yes |
 | `Zone` | `zone: 'arena' \| 'duel'` | yes |
 | `Owner` | `playerId` | yes |

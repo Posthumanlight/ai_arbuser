@@ -13,28 +13,33 @@ Runs on desktop and mobile browsers from one codebase.
 Life of the Arena, Warcraft III, League of Legends or any other game. Invent original content.
 
 ### Repo state
-This repo was repurposed from an unrelated Python project (the Poetry files are removed). When scaffolding the TS monorepo,
-replace the Python `.gitignore` with a Node one. License is currently GPL-3 (owner decision pending).
+This repo was repurposed from an unrelated Python project (Poetry files removed, Node `.gitignore` in place).
+License is currently GPL-3 (owner decision pending).
 
 ## Stack
 - **TypeScript** everywhere, `strict: true`, ESM, no `any` (use `unknown` + narrowing).
-- **pnpm workspaces** monorepo, Node LTS.
+- **npm workspaces** monorepo (`packages/*`, `apps/*`: `@arena/shared`, `@arena/server`, `@arena/client`), Node LTS (24).
+- **TypeScript pinned to 6.0.x**: typescript-eslint (used for the package-boundary lint rules) supports TS < 6.1 only. Move to TS 7 when it does.
+- **Colyseus 0.18** (`@colyseus/core`, `@colyseus/schema` 5, client `@colyseus/sdk`). Schema classes are built at runtime with `schema()`, and clients decode via reflection. Movement input uses the Colyseus input channel (`MoveInput` + `sanitize`, server `InputAdapter` → intents). Never use Room `validate()` for messages: it disconnects the sender on an invalid payload.
 - **Client:** Three.js (WebGL2), Vite, HUD as a DOM overlay (Preact). No game engine on top of Three.
 - **Server:** Colyseus (authoritative rooms, `@colyseus/schema` state sync), Node.
 - **Scaling:** Colyseus `RedisPresence` + `RedisDriver` for multi-process / multi-node; one room = one match.
-- **Sim core:** custom minimal ECS in `packages/shared`. The sim owns state; one generic **sync adapter** projects components (via their `sync` specs) into Colyseus Schema. See ADR 0001/0002.
+- **Sim core:** custom minimal ECS in `packages/shared`. The sim owns state; one generic **sync adapter** projects components (via their `sync` specs) into Colyseus Schema. See ADR 0001/0002. Movement input rationale: ADR 0010.
 - **Tests:** Vitest (unit + headless sim), Playwright (client smoke incl. mobile emulation), `@colyseus/loadtest` (bots).
 - Pin exact versions in `package.json`; check current Colyseus/Three docs before using APIs — both change between majors.
 
-## Layout (planned)
+## Layout (M1 built; *planned* parts marked)
 ```
-apps/client/        Vite + Three.js renderer, input, HUD, netcode client
-apps/server/        Colyseus server, rooms, matchmaking
-packages/shared/    Pure game simulation, schemas, message types, game data
-  src/sim/          Systems: movement, combat, abilities, AI, waves, duels (NO three/colyseus/DOM imports)
-  src/data/         Heroes, abilities, creeps, bosses, waves, items — typed data, all balance numbers live here
-  src/net/          Message types, Colyseus schema classes
-packages/figurines/ Rigid-part model loader (GLB), procedural builder for props, animation preset library (client-only)
+apps/client/        Vite + Three.js: render/, input/, net/ (mirror, interpolation, intent sender), debug/
+apps/server/        Colyseus: match/ (MatchRoom, createMatch), sync/ (runtime Schema + SyncAdapter)
+packages/shared/    Pure game code (NO three/colyseus/DOM/node imports — ESLint-enforced)
+  src/ecs/          World, components, queries
+  src/sim/          Phases, systems (intents, movement…), components, stats, simulation composition root
+  src/data/         Maps, units — typed data, all balance numbers live here
+  src/net/          Intent schema (Valibot), message names
+  src/testing/      createTestWorld (same composition root as the server)
+packages/figurines/ *planned*: rigid-part model loader (GLB), procedural builder, animation presets (client-only)
+e2e/                Playwright smoke (desktop + mobile landscape)
 docs/design/        Game rules — the *what* (match flow, heroes, progression, enemies, duels, controls)
 docs/architecture/  Code design — the *how* (ECS, tick pipeline, netcode, client, data, testing, systems/)
 docs/adr/           Decision records — the *why*
@@ -46,8 +51,20 @@ docs/adr/           Decision records — the *why*
 - When a design changes, update the docs in the same change. Changing an ADR decision needs a new ADR.
 - Values marked *draft* in the docs are placeholders. The source of truth for numbers is `packages/shared/src/data`.
 
-## Commands (planned — update once scaffolded)
-`pnpm dev` (client + server) · `pnpm test` · `pnpm typecheck` · `pnpm lint` · `pnpm build` · `pnpm e2e` · `pnpm loadtest`
+## Commands
+| Command | What |
+|---|---|
+| `npm run dev` | Server (`tsx watch`, ws://localhost:2567) + client (Vite, http://localhost:5173, LAN-exposed) |
+| `npm test` | Vitest: shared + server + client unit/scenario tests |
+| `npm run typecheck` | `tsc --noEmit` in every workspace |
+| `npm run lint` | ESLint, including package-boundary rules |
+| `npm run build` | Client production build |
+| `npm run bench` | Vitest benchmarks (movement phase: 5 heroes + 100 chasers, p95 ≤ 2 ms; flow-field rebuild) |
+| `npm run e2e` | Playwright (starts `npm run dev` itself; run `npx playwright install chromium` once) |
+
+*Planned:* `npm run loadtest`.
+
+**Debug tooling:** `npm run dev` loads `apps/server/dev.env` (`ARENA_DEBUG=1`), which enables the `debug:*` messages (spawn/clear chasers, path/flow viz, stats). The client shows them in dev builds only: keys C/X/G, on-screen buttons, `?chasers=N`. A server started without that env ignores them, which also applies to a server reused by `npm run e2e` (the crowd test needs debug mode).
 
 ## Architecture rules
 ### Simulation & netcode
@@ -55,13 +72,13 @@ docs/adr/           Decision records — the *why*
 - Fixed server tick **20 Hz**; sim is deterministic given inputs + seeded RNG. No `Math.random()`/`Date.now()` inside `packages/shared/src/sim`.
 - Sim runs in a **2D plane** (`x, y`); renderer maps to Three.js `(x, 0, y)` with Y-up. Keep the sim free of 3D concepts.
 - Own hero: client-side prediction + server reconciliation. Others/creeps: snapshot interpolation (~100 ms buffer).
-- Movement: units must never share a spot. The v1 arena has no static obstacles, but **units are obstacles**:
+- Movement: units must never share a spot. The arena has 30 static pillars (map data), and **units are obstacles too**:
   - an occupancy cost grid
   - A* for heroes
   - flow fields for creeps
   - engagement slots around melee targets
   - predictive local avoidance
-  - mass-weighted circle collision as the hard no-overlap guarantee
+  - **MOBA-style collision, no physics** (ADR 0009): no mass and no pushing. Only the mover slides or stops, which is the hard no-overlap guarantee
 
   No physics engine.
 - Interest management: only sync what a client needs (Colyseus `StateView`/filters); keep per-tick bandwidth small (quantize, avoid syncing derived/cosmetic data).
@@ -104,7 +121,7 @@ Out (don't build yet, but don't block): accounts, persistence, ranked, cosmetics
 - Keep files small and single-purpose; prefer composition (systems over entity class hierarchies).
 
 ## Verification (before saying "done")
-- `pnpm typecheck && pnpm test` green.
+- `npm run typecheck && npm test && npm run lint` green (and `npm run e2e` for client/netcode changes).
 - Sim changes: add/adjust a headless Vitest scenario (e.g. "5 bots clear wave 3").
 - Netcode changes: run two clients locally (one with throttled network) and confirm reconciliation/reconnect.
 - Client/visual changes: check in Playwright mobile emulation (landscape phone) and desktop; report fps/draw calls if rendering was touched.

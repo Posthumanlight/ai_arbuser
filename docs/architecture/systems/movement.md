@@ -1,7 +1,8 @@
 # Movement, pathfinding, crowd avoidance and collision
 
 > **Phase:** `movement` (`OccupancySystem`, `FlowFieldSystem`, `PathSystem`, `EngagementSlotSystem`, `SteeringSystem`, `ForcedMotionSystem`, `IntegrateSystem`, `CollisionSystem`, `SpatialIndexSystem`)
-> **Location:** `shared/src/sim/movement/`. This code is also used by the client `Predictor`, so it must stay pure ([networking](../networking.md#prediction-and-reconciliation)).
+> **Location:** `shared/src/sim/movement/`. The pure **kernel** (`movement/kernel/`) is also used by the client `Prediction`, so it must stay pure ([networking](../networking.md#prediction-and-reconciliation)).
+> **Status (M2):** all six layers below are implemented. Tuning lives in `shared/src/data/movement.ts` (`SLOT_TUNING`, `AVOIDANCE_TUNING`) and `data/units/chaser.ts`; the occupancy costs (`occupancy.ts`) and path budget/cooldown (`systems/pathSystem.ts`) are still module constants (*to move into data later*).
 
 ## Purpose
 Move heroes and enemies around the 2D arena plane so that **no two units occupy the same spot**:
@@ -11,7 +12,7 @@ Move heroes and enemies around the 2D arena plane so that **no two units occupy 
 
 Movement also provides the single `SpatialIndex` used by every proximity query (DRY).
 
-The v1 arena has no static obstacles. The **units themselves are the obstacles**, so pathfinding is required from day one.
+The demo arena has 30 static pillars (map data, baked into the nav grid). Beyond those, the **units themselves are the obstacles**, so pathfinding and avoidance are required from day one.
 
 ## Layers (from strategic to physical)
 
@@ -24,6 +25,8 @@ The v1 arena has no static obstacles. The **units themselves are the obstacles**
 | 5. **Local avoidance** (steering) | Moving units sidestep each other before touching | Everyone |
 | 6. **Collision resolution** | A hard guarantee of no overlap | Everyone |
 
+**Kernel.** `kernel/` holds the pure functions (`env.ts` `MovementEnv` + `NeighbourBuf`/`NeighbourFill`, `steer.ts`, `avoid.ts`, `resolve.ts`, `integrate.ts`, `goals.ts`) and `worldEnv.ts`, the server's `MovementEnv` over the ECS world. The systems only read/write components and call the kernel; the client prediction supplies its own env (`clientEnv.ts`) to the same functions.
+
 Each layer is its own system (SRP). Layers 1–4 sit behind the `Navigation` interface, so callers just ask for "the next waypoint" (DIP).
 
 ## Components
@@ -35,7 +38,7 @@ Each layer is its own system (SRP). Layers 1–4 sit behind the `Navigation` int
 | `Path` | `points: Float32Array`, `index`, `goalCell`, `plannedAt` | no |
 | `EngagementSlot` | `target`, `angle`, `radius` | no |
 | `ForcedMotion` | `kind: 'dash' \| 'knockback' \| 'pull'`, `dx, dy, speed, remaining, onArrive?, passThrough?, hitSet` | `kind` (animation, prediction pause) |
-| `Collider` | `radius, mass, layer` | `radius` |
+| `Collider` | `radius` (no mass, ADR 0009) | `radius` |
 | `Steering` (tuning) | `avoidanceWeight`, `separationWeight`, `arriveRadius`, `lookAhead` | no |
 
 ```ts
@@ -73,7 +76,7 @@ interface Navigation {
   |---|---|
   | Stationary unit | `occupiedCost` (high) |
   | Moving unit | `movingCost` (low: it will probably move away) |
-  | Boss, or `mass = ∞` | `blockedCost` (effectively impassable) |
+  | Boss | `blockedCost` (effectively impassable) |
 
 - A unit ignores its own stamp. Allies and enemies use the same costs (*draft*).
 - Cost is O(units × footprint cells), well under 1 ms.
@@ -116,16 +119,11 @@ arrive: scale down inside arriveRadius;   if !canMove: velocity = 0
 
 ### 6. Integration and collision
 - `IntegrateSystem`: `pos += velocity × dt`, then clamp to the zone shape and walkable cells (wall sliding). Facing turns toward the velocity or the attack/cast target.
-- `CollisionSystem`: circle vs circle pushout via the spatial index, **weighted by mass**:
+- **Move resolution (MOBA-style, no physics: [ADR 0009](../../adr/0009-moba-collision-no-physics.md)):** only the **mover** is adjusted.
+  1. Its step is slid out of the zone edge, static pillars and other units (3 passes).
+  2. If it would still overlap anything, the step is cancelled and the unit stays put.
 
-  | Unit | Mass |
-  |---|---|
-  | Boss | ∞ (never moves from pushes) |
-  | Hero | 3 |
-  | Brute | 3 |
-  | Creep | 1 |
-
-  It runs 2–3 iterations per tick, then re-clamps to the zone. This is the **hard no-overlap guarantee**: avoidance makes contact rare, and collision makes overlap impossible.
+  Nobody is ever pushed, and there is no mass, so overlap is impossible by construction. A unit whose destination is occupied stops nearby (the no-progress rule in steering).
 - **Zone rule:** units only collide with units in the same zone (duel isolation).
 
 ### Spatial index (`SpatialIndexSystem`)
@@ -141,16 +139,20 @@ arrive: scale down inside arriveRadius;   if !canMove: velocity = 0
 - Entities moved later in the same tick (forced motion during `effects`) are slightly stale until the next tick. That is acceptable at 50 ms.
 
 ## Prediction note
-The client `Predictor` runs steering, avoidance and collision against **interpolated** neighbours, and A* against an occupancy grid built from the mirror. Results can differ slightly from the server; reconciliation corrects small errors smoothly ([networking](../networking.md#prediction-and-reconciliation)). Joystick movement (no A*) predicts most accurately, which suits mobile, the primary platform.
+The client `Prediction` runs the same kernel (steering, avoidance, collision) for the own hero against mirrored neighbours. Results can differ slightly from the server; `SimReconciler` corrects small errors smoothly ([networking](../networking.md#prediction-and-reconciliation)). Joystick movement (no A*) predicts most accurately, which suits mobile, the primary platform.
 
-## Performance budget (*draft*)
-With 5 heroes and 250 creeps, the whole movement phase must take ≤ 2 ms p95 on the server:
+## Performance
+**Measured (M2, `npm run bench`, 5 heroes + 100 chasers on `ARENA_MAP`, 3 runs):** movement phase p95 1.68 / 1.73 / 1.70 ms (mean about 1.05–1.09 ms), against the ≤ 2 ms target. Flow-field rebuild benches live next to it (`__bench__/flowField.bench.ts`). Flow fields use a Dial bucket queue with integer costs, a zone bounding box, demand gating and 5-tick staggered rebuilds; A* replans are limited to 8 per tick with a 20-tick cooldown.
+
+**Original budget (*draft*).** With 5 heroes and 250 creeps, the whole movement phase must take ≤ 2 ms p95 on the server (not yet measured at 250):
 - occupancy < 0.3 ms
 - one flow field < 0.5 ms
 - A* ≤ 8 requests × 0.1 ms
 - avoidance and collision < 0.8 ms
 
 Covered by the sim benchmark ([testing](../testing.md#perf-benchmark)).
+
+**Occupancy values:** a stationary unit stamps 8, a moving unit 1; a cell at 6 or more counts as congested (start/goal cells are exempt). Chasers think every `BrainDef.thinkInterval` ticks at `entity % interval`; engagement radius is 3 (`data/units/chaser.ts`).
 
 ## Extension points
 - **Static obstacles** (post-v1): add `blocked` cells in map data. A*, flow fields and clamping already respect them, so no code changes.
@@ -168,5 +170,5 @@ Covered by the sim benchmark ([testing](../testing.md#perf-benchmark)).
 - Predictor parity: the same `moveDir` sequence with no neighbours gives the same position on client and server.
 
 ## Open questions
-- Should heroes block each other fully, or have soft collision with allies? (*draft: full collision, but ally hero mass is low so they push through gently*)
-- Should creeps be able to push heroes (body-blocking as a threat)? (*draft: yes, through mass weighting; heroes are 3× heavier*)
+- Should allied heroes block each other fully? (*draft: yes, full body-blocking (ADR 0009); revisit if teammates get stuck in fights*)
+- ~~Should creeps push heroes?~~ Resolved: nobody pushes. Creeps can **body-block** heroes, which is a deliberate MOBA trait.

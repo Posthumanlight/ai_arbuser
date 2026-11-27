@@ -24,9 +24,9 @@ flowchart LR
 | `packages/shared` | ECS, simulation systems, game data, data registry, intent/event types, sync specs, shared validators | Small pure libraries (Valibot) | `three`, `colyseus`, `@colyseus/*`, DOM, Node APIs |
 | `packages/figurines` | Procedural figurine builder, GLB part loader, animation presets, VFX primitives | `three`, `shared` (types and visual ids only) | `colyseus`, sim systems |
 | `apps/server` | Colyseus rooms, matchmaking, sync adapter, composition root for the sim | `shared`, `colyseus` | `three`, `figurines`, `apps/client` |
-| `apps/client` | Renderer, input, HUD, net client, predictor, composition root for client services | `shared`, `figurines`, `three`, `colyseus.js`, `preact` | `apps/server` |
+| `apps/client` | Renderer, input, HUD, net client, predictor, composition root for client services | `shared`, `figurines`, `three`, `@colyseus/sdk`, `preact` | `apps/server` |
 
-Enforce the rules with ESLint `no-restricted-imports` per package, plus TS project references.
+Enforced by ESLint `no-restricted-imports` per package (`eslint.config.js`); each workspace typechecks on its own.
 
 ## Runtime topology
 

@@ -104,7 +104,7 @@ The client uses the same registry for tooltips, ranges and aim indicators, so it
 1. Create `data/heroes/<hero>.ts`: the hero def (base stats, growth, attack type, abilities, passive status) plus its abilities and statuses.
 2. Add the hero to `heroes/index.ts`.
 3. Add a visual: a GLB with provenance ([rendering-animation](systems/rendering-animation.md)) or a procedural recipe.
-4. Run `pnpm test`. Data validation and the hero smoke scenario run automatically for every hero.
+4. Run `npm test`. Data validation and the hero smoke scenario run automatically for every hero.
 
 **New creep:** a creep def (stats, attack, abilities with AI usage rules), a procedural visual recipe, and a reference from `rounds.ts`.
 

@@ -7,15 +7,16 @@
 ```mermaid
 flowchart TB
   subgraph input[Input]
-    T[TouchInput] --> IR[InputRouter]
-    K[MouseKeyboardInput] --> IR
-    IR --> IS[IntentSender]
+    J[Joystick] --> MC[moveControls]
+    K[MouseKeyboardInput] --> MC
+    MC --> MS[MoveInputSender]
   end
-  IS --> NC[NetClient]
-  IS --> PR[Predictor]
-  NC --> SM[StateMirror]
+  MS --> NC[NetClient]
+  MS --> PR[Prediction]
+  NC --> BM[bindMirror]
+  BM --> SM[StateMirror]
   NC --> EV[EventBus client]
-  SM --> VS[View systems]
+  SM --> VS[UnitInstances + view systems]
   PR --> VS
   EV --> VS
   VS --> AC[AnimationController]
@@ -27,27 +28,28 @@ flowchart TB
 
 | Module | Responsibility (one each) |
 |---|---|
-| `NetClient` | Colyseus connection, join/reconnect, sending messages, receiving patches and `ev` batches. It is the only module that imports `colyseus.js`. |
-| `StateMirror` | Turns Schema callbacks into plain `MirrorEntity` records `{ id, components: { position, health, … } }`, with the **same component names as the sim** (generic, driven by the sync specs). Keeps interpolation snapshots. |
+| `NetClient` | Colyseus connection, join/reconnect, sending messages, receiving patches and `ev` batches. It is the only module that imports `@colyseus/sdk`. |
+| `StateMirror` + `bindMirror` | `bindMirror` feeds Colyseus schema callbacks into `StateMirror`, which holds plain `MirrorEntity` records `{ id, components: { position, health, … } }` with the **same component names as the sim** (generic, driven by the sync specs). It keeps interpolation snapshots and calibrates server time against the SDK `RoomClock`. |
 | `EventBus` | Typed dispatch of `SimEvent`s from `ev` batches to listeners (VFX, damage numbers, audio, animation triggers). |
-| `InputRouter` | Owns the active `InputSource`s and turns raw input into `Intent`s. Shows aim indicators through the shared `validateCastTarget`/`selectTargets`. |
-| `IntentSender` | Adds a `seq`, sends, and records pending intents for the predictor. |
-| `Predictor` | Own-hero movement prediction and reconciliation ([networking](networking.md#prediction-and-reconciliation)). |
-| View systems | One per concern: `UnitViewSystem` (create/remove/position figurines), `HealthBarSystem`, `TelegraphSystem`, `ProjectileViewSystem`, `AreaViewSystem`, `DamageNumberSystem`. They run every frame. |
+| `moveControls` | Wires the active `InputSource`s (`Joystick` on touch, `MouseKeyboardInput` right-click on desktop) to the sender. (Aim indicators via the shared `validateCastTarget`/`selectTargets` are *planned* with abilities.) |
+| `MoveInputSender` | Builds one `MoveInput` per tick from stick and click state and sends it on the input channel. |
+| `Prediction` | Own-hero movement prediction with `SimReconciler` and the shared kernel ([networking](networking.md#prediction-and-reconciliation)). |
+| `UnitInstances` | Renders all units with 4 `InstancedMesh`es and a per-instance ring colour (own blue, ally grey, enemy red). |
+| View systems | One per concern (*planned*): `UnitViewSystem` (figurines), `HealthBarSystem`, `TelegraphSystem`, `ProjectileViewSystem`, `AreaViewSystem`, `DamageNumberSystem`. They run every frame. |
 | `AnimationController` | Maps entity state and events to animation presets ([rendering-animation](systems/rendering-animation.md)). |
 | HUD | Preact components plus a `@preact/signals` store, fed from the mirror at ≤10 Hz. Never reads the Three.js scene. |
 
 ## Interfaces at boundaries (LSP/DIP)
 
 ```ts
-interface InputSource {            // TouchInput, MouseKeyboardInput, ReplayInput (tests)
+interface InputSource {            // MouseKeyboardInput (right-click); ReplayInput (tests) is planned
   attach(target: HTMLElement): void;
   detach(): void;
-  onIntent(cb: (i: Intent) => void): void;
-  onAim(cb: (a: AimState | null) => void): void;   // live aim preview for indicators
+  onMoveTarget(cb: (at: Vec2) => void): void;      // right-click ground point (desktop)
 }
+// Joystick is the touch source: it reports the stick vector via onStick(cb: (x, y) => void). Aim preview comes with abilities.
 
-interface ViewFactory {            // registry keyed by visualId
+interface ViewFactory {            // planned (figurines); registry keyed by visualId
   create(visualId: VisualId): UnitView;            // procedural or GLB-backed, same interface
 }
 
@@ -65,7 +67,7 @@ interface UnitView {
 ```
 requestAnimationFrame:
   now = clock.serverTimeEstimate()
-  predictor.advance(now)                 // fixed 20 Hz substeps, own hero
+  prediction.advance(now)                // fixed 20 Hz substeps, own hero (SimReconciler)
   viewSystems.forEach(s => s.update(now, frameDt))   // interpolate others, animate parts
   renderer.render(scene, camera)
   every 100 ms: hudStore.refresh(mirror)
@@ -95,5 +97,7 @@ requestAnimationFrame:
 - Initial download target < 10 MB. Bosses are preloaded during the Prep before their round.
 
 ## Testing the client
-- Unit tests: `StateMirror` mapping, input → intent mapping (including aim assist), interpolation math.
-- Playwright: boot the page against a local server, join a room, move, cast; in mobile landscape emulation and desktop ([testing](testing.md)).
+- Unit tests: `StateMirror` mapping, joystick math, `MoveInputSender`, `Prediction`, interpolation, `UnitInstances`, overlay formatting.
+- Playwright (`e2e/`): desktop right-click moves and WASD doesn't; mobile joystick drag moves and a tap doesn't; `?chasers=100` stays within 150 draw calls ([testing](testing.md)). The crowd test needs a server with `ARENA_DEBUG=1`.
+
+**Debug (dev builds):** keys C/X/G (spawn / clear chasers, toggle path/flow viz) with matching 44 px buttons, `?chasers=N`, an overlay with draw calls, KB/s and movement ms, and `window.__debug` (`ownPosition`, `predictedPosition`, `entityCount`, `connected`, `drawCalls`).

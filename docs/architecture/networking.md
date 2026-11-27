@@ -13,27 +13,43 @@
 
 ```ts
 class MatchRoom extends Room<MatchState> {
-  // onCreate: build sim via createMatch(registry, seed); start fixed-step loop (setSimulationInterval, 50 ms)
-  // onJoin: create PlayerInfo; during playing → bind to existing hero
-  // onMessage('intent'): Valibot-validate shape → push to IntentQueue (per player, capped)
-  // onLeave: allowReconnection(client, RECONNECT_SECONDS); hero switches to AfkBrain meanwhile
-  // tick: result = sim.step(intentQueue.drain()); syncAdapter.apply(world); eventRelay.send(result.events)
+  // onCreate: build sim via createMatch(seed); defineInput(MoveInput); setFixedTimestep(tick, 50 ms); patchRate = null
+  // onJoin: spawn the player's hero, create its InputAdapter
+  // inputs: one MoveInput frame per player per tick → InputAdapter → Intent → sim.step(inbox)
+  // onLeave: M2 despawns the hero; planned: allowReconnection(client, RECONNECT_SECONDS), hero switches to AfkBrain
+  // tick: result = sim.step(inbox); syncAdapter.apply(tick); broadcastPatch() (exactly one patch per tick)
 }
 ```
 
 - **Quick match:** matchmaking `joinOrCreate('match', { mode: 'quick' })`. **Private:** `create` with a short room code, then `joinById`.
 - **Room lock:** once `playing` starts, new players can't join (v1). Reconnecting players can.
-- **Rate limits:** at most 30 intent messages per second per client (excess is dropped and counted). Messages over 1 KB are rejected.
+- **Rate limits:** `maxMessagesPerSecond = 30` per client; it also counts input frames, and the client sends at most one per tick (20/s). Messages over 1 KB are rejected.
 
 ## Messages (client → server)
 
+**Movement is not a message.** Continuous input goes through the Colyseus **input channel** ([ADR 0010](../adr/0010-colyseus-input-channel.md)); discrete actions will be ordinary messages.
+
+### Input channel: `MoveInput`
+| Field | Range | Meaning |
+|---|---|---|
+| `dx`, `dy` | ±1 | Joystick direction (0,0 = released) |
+| `tx`, `ty` | ±1000 | Right-click target point |
+| `clickSeq` | counter | A new value = a new click target |
+
+- **Sanitize:** the room's `sanitize` clamps every field from `MOVE_INPUT_FIELDS` (non-finite becomes 0). A bad frame never disconnects the sender. There is no user `seq`: the SDK's ack counts consumed frames.
+- **Consumption:** one frame per player per tick. `InputAdapter` (server) turns it into `moveDir` / `moveTo` / `stop` using the shared `readMoveFrame`. The stick overrides an active click move, releasing the stick stops the unit, and 5 idle ticks (250 ms, no packet) auto-release a held stick. Idle catch-up steps (same room-clock time as the previous step) do not count.
+- **Backlog:** more than `MOVE_INPUT_MAX_BACKLOG` (2) queued frames collapse to the newest, with the skipped ones acked.
+- **Pitfall:** `setFixedTimestep` does not patch, and with `patchRate = null` Colyseus 0.18.30 starts a 16 ms clock interval that starves the fixed step. The room re-assigns `patchRate = null` after `setFixedTimestep` and calls `broadcastPatch()` once per tick.
+
+### Other messages (client → server)
 | Type | Payload | Notes |
 |---|---|---|
-| `intent` | `{ seq: uint32, intent: Intent }` | Shape validated by a Valibot schema derived from the `Intent` union in `shared/net/intents.ts` |
-| `pickHero` | `{ heroId }` | Only during `heroSelect` |
-| `ping` | `{ t }` | Client clock sync and latency display |
+| `pickHero` | `{ heroId }` | *Planned.* Only during `heroSelect` |
+| `debug:spawnChasers` | `{ n }` | Integer 1..`DEBUG_MAX_CHASERS`. Ignored unless `ARENA_DEBUG=1` |
+| `debug:clearChasers` | `{}` | Same gate |
+| `debug:viz` | `{ on }` | Subscribes the sender to `debug:vizData` (path, flow field, claimed slots; every 500 ms) |
 
-The `Intent` union and its Valibot schema live side by side. A type-level test asserts `v.InferOutput<typeof IntentSchema>` equals `Intent`, so the type and the validator can't drift (DRY).
+Server → client debug: `debug:stats` (movement ms, step ms; every 500 ms to everyone in debug mode) and `debug:vizData`. They are parsed by hand, because Colyseus `validate()` disconnects the sender on an invalid payload.
 
 ## Sync adapter (server → client state)
 
@@ -43,7 +59,7 @@ export const Health = defineComponent<{ hp: number; shield: number }>('health', 
   sync: { fields: { hp: 'u32', shield: 'u32' }, to: 'all' },   // levels are uncapped: no 16-bit HP
 });
 export const Position = defineComponent<{ x: number; y: number }>('position', {
-  sync: { fields: { x: 'pos', y: 'pos' }, to: 'all' },
+  sync: { fields: { x: 'pos16', y: 'pos16' }, to: 'all' },
 });
 export const AbilitySet = defineComponent<AbilitySetData>('abilities', {
   sync: { fields: { slots: 'abilitySlots' }, to: 'all' },   // custom codec: ids, readyAtTick
@@ -52,7 +68,7 @@ export const AbilitySet = defineComponent<AbilitySetData>('abilities', {
 
 | Wire type | Encoding | Use |
 |---|---|---|
-| `pos` | float32, or int16 scaled by 1/16 unit (**verify** what Schema supports) | Positions |
+| `pos16` | 16-bit quantized over ±64 units (`t.quantized`) | Positions |
 | `angle8` | uint8 (256 steps) | Facing |
 | `u8` / `u16` / `u32` | Integers, values rounded | `u32` for HP, mana, gold, ticks, XP (uncapped growth); `u8`/`u16` only for bounded values |
 | `str` | String id | Def ids, visual ids |
@@ -62,7 +78,7 @@ export const AbilitySet = defineComponent<AbilitySetData>('abilities', {
 
 ### Adapter responsibilities
 1. **At startup:** iterate the registered components that have `sync`, and build one Schema class per component plus `NetEntity` (a map of optional component children) and `MatchState { entities: MapSchema<NetEntity>; players: MapSchema<PlayerInfo>; match: MatchInfo }`. If runtime Schema creation isn't supported, generate the Schema source from the specs at build time (same specs, so still DRY).
-2. **Every tick:** for each synced component store, compare the quantized values with the last-written values, and assign only the changed ones. Add and remove `NetEntity` entries when entities spawn or die.
+2. **Every tick:** for each synced component store, compare each value with the last raw value written for that field (remembered by the adapter), assign only the changed ones, and clear child components that were removed from the sim. Add and remove `NetEntity` entries when entities spawn or die.
 3. **Visibility:** apply `StateView` rules per client for `owner` fields.
 
 ### Bandwidth budget (*draft*)
@@ -78,15 +94,17 @@ Each tick, `EventRelay` keeps only client-relevant `SimEvent`s (casts, attacks, 
 ## Prediction and reconciliation
 **Scope:** only the **own hero's movement** is predicted, plus the *start* of a cast animation for responsiveness. Damage, cooldowns, statuses and gold are never predicted.
 
-1. The client samples input → `Intent`, sends `{ seq, intent }`, and stores it in a pending buffer.
-2. The `Predictor` runs the shared movement code (steering plus collision against static walls, using the shared `NavGrid`) on a local copy of the own hero, every client tick at 20 Hz. The render position is interpolated between predicted ticks for 60 fps.
-3. The server syncs `Intent.seq` (last processed) to the owner. On each state patch: reset the local hero to the server position, drop acknowledged intents, and **replay** the pending intents.
-4. Small errors (< 0.5 units) are blended out over ~100 ms. Large errors snap.
-5. Server-forced motion (dash, knockback, stun) wins: while the synced hero has `ForcedMotion`, or `canMove` is false, prediction pauses.
+1. The client samples the joystick (or a right-click target) into a `MoveInput` and sends it through the input channel, at most once per 50 ms tick. An input *edge* (stick start or stop, new click) is pulled forward by borrowing from the next interval, so the average stays 20 frames/s.
+2. `Prediction` (`apps/client/src/net/Prediction.ts`) uses the SDK's **`SimReconciler`** to predict each sent frame with the **shared movement kernel** (`predictHero.ts`, `clientEnv.ts`: steering, avoidance and collision against mirrored neighbours and the shared `NavGrid`). The stick is `Math.fround`-rounded so client and server read the same value.
+3. The server acks the number of inputs consumed, carried with each patch. On each patch the reconciler resets the hero to the server state, drops acknowledged inputs and **replays** the pending ones.
+4. Small errors are blended out; large errors snap. The rendered position is the predicted pose.
+5. Server-forced motion (dash, knockback, stun) wins: while the synced hero has `ForcedMotion`, or `canMove` is false, prediction pauses. *(Forced motion is not built yet.)*
+
+Controls: desktop is right-click only (no keyboard movement); mobile is the floating joystick only (no tap-to-move). See [controls-ux](../design/controls-ux.md).
 
 ## Interpolation (all other entities)
 - Snapshot buffer of positions keyed by server tick. Render at `serverTime − 100 ms` (2 ticks) with linear interpolation. Extrapolate for at most 1 tick on starvation.
-- Client time is synced from `ping` round trips plus the server tick stamped on every patch.
+- Time base: the SDK `RoomClock`. `StateMirror.commit(tick, clock)` calibrates server clock to tick time: from the patch encode time first, then with an RTT estimate (`lastServerTime() + smoothedRtt()/2`) once acks arrive. Remotes render at `mirror.renderTime(clock.renderNow(), 100 ms)`.
 
 ## Reconnection (mobile is normal)
 - `onLeave`: `allowReconnection(client, 60)` (*draft*). The hero switches to `AfkBrain` (hold position, auto-attack).
@@ -99,6 +117,6 @@ Each tick, `EventRelay` keeps only client-relevant `SimEvent`s (casts, attacks, 
 - A sticky session is needed for the WebSocket upgrade. TLS terminates at the load balancer (`wss://`).
 
 ## Security notes
-- Never trust the client: every intent passes rule validation in the sim. A client position is never accepted.
-- Hero ownership is checked on every intent (`Owner.playerId === client.sessionId`).
+- Never trust the client: input frames are sanitized and every intent passes rule validation in the sim. A client position is never accepted.
+- Hero ownership is implicit: a client's input frames only ever drive the unit bound to its `sessionId`.
 - Room codes are not secrets. Private rooms are "unlisted", not authenticated (no accounts in v1).

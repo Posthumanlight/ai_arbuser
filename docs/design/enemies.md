@@ -30,7 +30,7 @@ Boss design rules:
 - Every damaging boss ability has a **ground telegraph**, at least 0.6 s on screen. Mobile players need the reaction time.
 - Bosses are immune to stun, root and taunt. Slows work at 50% effectiveness.
 - Phase transitions are announced (banner plus animation) and give a short invulnerable window.
-- No mechanics rely on terrain or obstacles: the v1 arena is open.
+- The demo arena has scattered pillars (static, solid). Boss mechanics may use them for cover or line-of-sight later, but no v1 mechanic depends on them.
 
 ## Difficulty scaling
 All scaling is implemented as stat **modifiers** applied to enemies when they spawn:

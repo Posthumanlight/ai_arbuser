@@ -1,0 +1,22 @@
+{
+  "name": "@arena/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file=dev.env src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@arena/shared": "0.1.0",
+    "@colyseus/core": "0.18.30",
+    "@colyseus/schema": "5.0.51",
+    "@colyseus/ws-transport": "0.18.5"
+  },
+  "devDependencies": {
+    "@colyseus/sdk": "0.18.10",
+    "@colyseus/testing": "0.18.6",
+    "@types/node": "24.19.4"
+  }
+}

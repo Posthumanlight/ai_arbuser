@@ -11,7 +11,7 @@
 
 | Action | Mobile (landscape) | Desktop |
 |---|---|---|
-| Move | Virtual joystick, left thumb (floating: appears where touched) | Right-click ground (path to point); optional WASD |
+| Move | Virtual joystick, left thumb (floating: appears where touched on the left half of the screen; 10% dead zone; knob ≥ 44 px; a pen counts as touch). Joystick only: a tap does not move the unit | Right-click ground (path to point). Right-click only: no keyboard movement |
 | Auto-attack | Automatic on the nearest enemy in range while idle; tap an enemy to focus | Right-click enemy; A-move |
 | Ability Q/W/E/R | Tap = **quick-cast** (auto-target: nearest/best in range). Drag from the button = **aim**, release to cast, drag to the cancel zone to abort. | Q/W/E/R. Smart-cast (instant at cursor) or normal (show indicator, click to confirm), selectable in settings |
 | Item active | Item buttons above the ability cluster | Keys 1–6 |
@@ -50,6 +50,6 @@
 - Team level-up: a short banner plus a glow on every hero. No action needed (abilities scale automatically).
 
 ## Open questions
-- Should mobile have an optional "tap to move" mode in addition to the joystick?
+- ~~Optional "tap to move" on mobile?~~ Resolved (M2): no. Mobile is joystick only.
 - Do we need a minimap? The arena is small, so probably not (*draft: no*).
 - Should mobile auto-attack be automatic (*draft*) or need a dedicated attack button only?

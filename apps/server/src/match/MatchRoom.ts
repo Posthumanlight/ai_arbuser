@@ -1,0 +1,173 @@
+import { Room, type Client, type RoomException, type RoomMethodName } from '@colyseus/core';
+import {
+  ARENA_MAP,
+  DUMMY_UNIT,
+  DEBUG_MSG,
+  MOVE_INPUT_MAX_BACKLOG,
+  TICK_RATE,
+  sanitizeMoveInput,
+  type EntityId,
+  type MoveInputLike,
+  type PlayerId,
+  type QueuedIntent,
+  type Simulation,
+} from '@arena/shared';
+import type { MatchStateLike } from '../sync/buildNetSchemas';
+import type { SyncAdapter } from '../sync/SyncAdapter';
+import { MovementTimer } from './movementTimer';
+import { createMatch } from './createMatch';
+import { buildVizData, clearChasers, isDebugEnabled, parseSpawnCount, spawnChasers } from './debug';
+import { InputAdapter } from './inputAdapter';
+import { MoveInput } from './moveInputSchema';
+
+const VIZ_INTERVAL_TICKS = 10; // 500 ms
+const EMA_ALPHA = 0.1;
+const STATS_INTERVAL_TICKS = 10; // 500 ms
+const ARENA_SPAWNS = ARENA_MAP.zones.find((z) => z.id === 'arena')!.spawnPoints;
+
+/** One match. Thin by design: networking in, sim step, sync out (SRP). */
+export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLike }> {
+  override maxClients = 5;
+  /**
+   * Patches are sent from tick() — exactly one per sim tick — so clients can time samples by tick.
+   * setFixedTimestep does not patch by itself; each patch also carries the input ack (TIMED prefix).
+   */
+  override patchRate: number | null = null;
+  /** Counts input frames too: the client sends at most one per tick (20/s). */
+  override maxMessagesPerSecond = 30;
+
+  /**
+   * Movement input channel. Consumed one frame per player per tick (shared-world pattern) so the
+   * client's ack (`lastProcessed`) counts exactly the inputs simulated. An empty tick repeats the
+   * last frame with `wasIdle` set, which InputAdapter uses for the joystick auto-release.
+   */
+  override readonly inputs = this.defineInput(MoveInput, {
+    sanitize: sanitizeMoveInput,
+    idle: ({ latest }) => latest ?? true,
+  });
+
+  private sim!: Simulation;
+  private adapter!: SyncAdapter;
+  private readonly units = new Map<string, EntityId>();
+  private readonly moveAdapters = new Map<string, InputAdapter>();
+  /** Room clock time of the previous step; equal on catch-up steps (see collectMoveInputs). */
+  private lastStepClockMs = Number.NaN;
+  private joins = 0;
+
+  /** Debug messages that failed shape validation (dropped, sender stays connected). */
+  droppedMessages = 0;
+
+  /** Dev tooling (ARENA_DEBUG=1 at room creation); everything below is inert otherwise. */
+  private debug = false;
+  private readonly viz = new Set<string>();
+  private readonly movementTimer = new MovementTimer();
+  private stepMsEma = 0;
+  /** Wall time of the last debug spawn, ms (read by tests). */
+  lastDebugSpawnMs = 0;
+  get vizSubscribers(): number {
+    return this.viz.size;
+  }
+
+  // Parsed by hand instead of Colyseus `validate()`, which disconnects the sender on failure.
+  override messages = {
+    [DEBUG_MSG.spawnChasers]: (_client: Client, raw: unknown) => {
+      if (!this.debug) return;
+      const n = parseSpawnCount(raw);
+      if (n === null) {
+        this.droppedMessages++;
+        return;
+      }
+      const t0 = performance.now();
+      spawnChasers(this.sim, n);
+      this.lastDebugSpawnMs = performance.now() - t0;
+    },
+    [DEBUG_MSG.clearChasers]: () => {
+      if (this.debug) clearChasers(this.sim);
+    },
+    [DEBUG_MSG.viz]: (client: Client, raw: unknown) => {
+      if (!this.debug) return;
+      const on = typeof raw === 'object' && raw !== null && (raw as { on?: unknown }).on === true;
+      if (on) this.viz.add(client.sessionId);
+      else this.viz.delete(client.sessionId);
+    },
+  };
+
+  override onCreate(): void {
+    this.debug = isDebugEnabled();
+    const match = createMatch((Math.random() * 2 ** 31) | 0, this.debug ? this.movementTimer.systems : []);
+    this.sim = match.sim;
+    this.adapter = match.adapter;
+    this.setState(match.state);
+    this.setFixedTimestep(() => this.tick(), TICK_RATE);
+    // Colyseus 0.18.30: with patchRate null and no loop yet (true during __init), the room starts a
+    // 16 ms `clock.tick()` interval. It steals setFixedTimestep's measured delta, so the accumulator
+    // rarely reaches a step (~3 ticks/s). Re-assigning now that the loop exists clears it.
+    this.patchRate = null;
+  }
+
+  override onJoin(client: Client): void {
+    const at = ARENA_SPAWNS[this.joins++ % ARENA_SPAWNS.length]!;
+    const e = this.sim.spawnUnit(DUMMY_UNIT.id, { at, zone: 'arena', team: 'heroes', owner: client.sessionId as PlayerId });
+    this.units.set(client.sessionId, e);
+    this.moveAdapters.set(client.sessionId, new InputAdapter());
+    this.adapter.apply(this.sim.tick);
+  }
+
+  override onLeave(client: Client): void {
+    const e = this.units.get(client.sessionId);
+    if (e !== undefined) this.sim.despawn(e);
+    this.units.delete(client.sessionId);
+    this.moveAdapters.delete(client.sessionId);
+    this.viz.delete(client.sessionId);
+    this.adapter.apply(this.sim.tick);
+  }
+
+  /** A throwing handler must not take the match down: log and carry on. */
+  override onUncaughtException(error: RoomException, methodName: RoomMethodName): void {
+    console.error(`[MatchRoom ${this.roomId}] uncaught in ${methodName}:`, error);
+  }
+
+  private tick(): void {
+    const inbox = this.collectMoveInputs();
+    const t0 = this.debug ? performance.now() : 0;
+    const res = this.sim.step(inbox);
+    if (this.debug) this.stepMsEma += (performance.now() - t0 - this.stepMsEma) * EMA_ALPHA;
+    this.adapter.apply(res.tick);
+    this.broadcastPatch();
+    if (this.debug && res.tick % STATS_INTERVAL_TICKS === 0) this.broadcast(DEBUG_MSG.stats, { movementMs: this.movementTimer.movementMs, stepMs: this.stepMsEma });
+    if (this.debug && this.viz.size > 0 && res.tick % VIZ_INTERVAL_TICKS === 0) this.sendViz();
+  }
+
+  /**
+   * One input frame per player per tick → at most one Intent each.
+   *
+   * - Backlog bound: more than MOVE_INPUT_MAX_BACKLOG queued frames collapse to the newest
+   *   (`take()` acks the skipped ones), so a jitter burst never becomes permanent input lag.
+   * - Stall guard: setFixedTimestep ticks the room clock once per timer fire, then runs up to 5
+   *   catch-up steps, all before the event loop decodes the frames that arrived meanwhile. Idle
+   *   catch-up steps (same clock time as the previous step) therefore don't count toward the
+   *   joystick auto-release; a real packet gap spans separate fires and still releases.
+   */
+  private collectMoveInputs(): QueuedIntent[] {
+    const now = this.clock.currentTime;
+    const catchUp = now === this.lastStepClockMs;
+    this.lastStepClockMs = now;
+    const inbox: QueuedIntent[] = [];
+    for (const [sessionId, moveAdapter] of this.moveAdapters) {
+      const channel = this.inputs.get(sessionId);
+      if (channel.size > MOVE_INPUT_MAX_BACKLOG) channel.take(channel.size - 1);
+      const frame: MoveInputLike = channel.next();
+      if (catchUp && channel.wasIdle) continue;
+      const intent = moveAdapter.update(frame, channel.wasIdle);
+      if (intent) inbox.push({ player: sessionId as PlayerId, seq: channel.consumedCount, intent });
+    }
+    return inbox;
+  }
+
+  private sendViz(): void {
+    for (const client of this.clients) {
+      if (!this.viz.has(client.sessionId)) continue;
+      client.send(DEBUG_MSG.vizData, buildVizData(this.sim, this.units.get(client.sessionId), this.movementTimer.movementMs));
+    }
+  }
+}

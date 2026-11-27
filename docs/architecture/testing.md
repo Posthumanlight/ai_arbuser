@@ -1,6 +1,6 @@
 # Testing
 
-> Verification rules from CLAUDE.md apply: `pnpm typecheck && pnpm test` must be green before anything is called done.
+> Verification rules from CLAUDE.md apply: `npm run typecheck && npm test && npm run lint` must be green before anything is called done.
 
 ## Pyramid
 

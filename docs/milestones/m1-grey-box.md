@@ -35,7 +35,7 @@
 - **Sync adapter uses `schema({...})`.** It builds Schema classes **at runtime** from component sync specs, and clients decode through Colyseus **reflection**, so no generated code is needed on either side ([ADR 0001](../adr/0001-sim-owns-state-sync-adapter.md)).
 - **Intent validation** uses the room's `messages` with `validate(ValibotSchema, handler)` (Standard Schema).
 - **Placeholder visual:** a grey capsule body, sphere head and facing nose, built in `apps/client`. `packages/figurines` arrives with the animation milestone (YAGNI).
-- **No Preact HUD yet.** A plain-DOM debug overlay shows fps, ping, server tick and entity count.
+- **No Preact HUD yet.** A plain-DOM debug overlay shows fps, server tick and entity count. Ping comes with prediction and clock sync next milestone.
 - **Each joining client gets its own unit** at an arena spawn point (no lobby or hero select yet). On leave, the unit is removed. Reconnection is deferred.
 - **Map:** the arena is a circle of radius 18 with 0.5 cells. The duel zone is defined in data but not rendered.
 
@@ -58,8 +58,7 @@
 - `net/`:
   - the `Intent` union for M1 (`moveTo`, `moveDir`, `stop`)
   - the Valibot schema plus a type-equality test
-  - message names
-  - quantization helpers
+  - message names (quantization is deferred; M1 syncs `f32`)
 - `testing/`: `createTestWorld(seed)`, the same composition root as the server.
 
 ### `apps/server`
@@ -107,3 +106,32 @@ Prediction, reconnection, combat, abilities, stats modifiers, AI, waves, HUD, re
 3. Server test: a room with 2 clients; a `moveTo` intent moves the right unit, and the other client sees it.
 4. `npm run dev` → browser shows a grey arena. Right-click (desktop) or tap (mobile emulation) moves your unit smoothly to the point, clamped at the arena edge. A second tab shows both units colliding rather than overlapping.
 5. Playwright smoke (desktop + mobile landscape): join → move → the unit's position changes toward the target.
+
+### Results (2026-11-26)
+| # | Result |
+|---|---|
+| 1 | ✅ typecheck, lint and tests green: **78 tests in 17 files** (after review fixes) |
+| 2 | ✅ All listed areas covered (`packages/shared/src/**/*.test.ts`, `apps/server/src/sync/syncAdapter.test.ts`) |
+| 3 | ✅ `apps/server/src/match/matchRoom.test.ts`: two clients; move, leave, 6th-join rejection, malformed intents dropped without a disconnect |
+| 4 | ⚠️ **Not eyeballed by the implementer** (no browser access). Covered indirectly by item 5 and the collision tests. Owner: run `npm run dev` and open two tabs |
+| 5 | ✅ `npm run e2e`: desktop-chrome and mobile-landscape both pass. Verified the test fails when right-click handling is broken |
+
+**Deviations:** intents are parsed with `parseIntentMessage` instead of Colyseus `validate()`, which disconnects the sender on invalid input. The client coalesces intents to at most 1 per 50 ms.
+
+**Review fixes (fresh reviewer, verdict "with fixes"):**
+- Units could get stuck at the arena edge: waypoints are now clamped into reach.
+- Client interpolation now runs in server-tick time, and patches are sent once per tick.
+- Pathfinding reuses scratch buffers instead of allocating per call.
+
+Deferred minors are listed in the plan ledger summary given to the owner.
+
+## M1.1: pillars and MOBA collision (2026-11-26)
+Owner requests:
+- **30 static pillars** scattered across the arena: seeded and deterministic, with a clear spawn area, an edge walkway, and gaps a unit fits through.
+- **Collision like every MOBA:** no physics, no mass, no pushing.
+
+What changed:
+- Map data gains `obstacles` and `navClearance`. The nav grid is built for the unit radius, so paths route around pillars and keep a body-width from walls.
+- Mass-weighted pushout is replaced by **mover-only resolution** (slide, or stay if blocked), plus right-hand-rule avoidance and a no-progress arrival rule. Spawns go to the nearest free spot. See [ADR 0009](../adr/0009-moba-collision-no-physics.md).
+- The client renders the pillars from the same map data (one instanced mesh). Nothing extra is synced.
+- The bullets above that describe M1 "mass-weighted collision" are superseded by this section.
