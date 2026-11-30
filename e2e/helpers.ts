@@ -5,10 +5,35 @@ export interface Vec2 {
   y: number;
 }
 
+/** The slice of the dev `debug:heroStats` payload the e2e specs read. */
+export interface HeroStats {
+  level: number;
+  mp: number;
+  finals: { moveSpeed: number; maxHp: number };
+  modifiers: unknown[];
+}
+
+export interface UnitInfo {
+  id: string;
+  defId: string;
+  team: string;
+  hp: number;
+  x: number;
+  y: number;
+}
+
 type DebugApi = {
   ownPosition(): Vec2 | null;
   entityCount(): number;
   drawCalls(): number;
+  heroStats(): HeroStats | null;
+  ownHealth(): { hp: number; maxHp: number } | null;
+  units(): UnitInfo[];
+  screenPos(x: number, y: number): Vec2 | null;
+  ownDead(): boolean;
+  projectileCount(): number;
+  teamXp(): number;
+  send(type: string, message: unknown): void;
 };
 
 export const ownPosition = (page: Page): Promise<Vec2 | null> =>
@@ -16,6 +41,21 @@ export const ownPosition = (page: Page): Promise<Vec2 | null> =>
 
 export const entityCount = (page: Page): Promise<number> =>
   page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.entityCount() ?? 0);
+
+export const heroStats = (page: Page): Promise<HeroStats | null> =>
+  page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.heroStats() ?? null);
+
+export const ownHealth = (page: Page): Promise<{ hp: number; maxHp: number } | null> =>
+  page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.ownHealth() ?? null);
+
+export const units = (page: Page): Promise<UnitInfo[]> => page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.units() ?? []);
+export const screenPos = (page: Page, x: number, y: number): Promise<Vec2 | null> =>
+  page.evaluate(([px, py]) => (window as unknown as { __debug?: DebugApi }).__debug?.screenPos(px, py) ?? null, [x, y] as const);
+export const ownDead = (page: Page): Promise<boolean> => page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.ownDead() ?? false);
+export const projectileCount = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.projectileCount() ?? 0);
+export const teamXp = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.teamXp() ?? 0);
+export const debugSend = (page: Page, type: string, message: unknown = {}): Promise<void> =>
+  page.evaluate(([t, m]) => (window as unknown as { __debug?: DebugApi }).__debug?.send(t, m), [type, message] as const);
 
 export const drawCalls = (page: Page): Promise<number> =>
   page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.drawCalls() ?? 0);

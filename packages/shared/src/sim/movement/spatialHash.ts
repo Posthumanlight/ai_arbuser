@@ -1,5 +1,6 @@
 import type { EntityId, World } from '../../ecs';
 import { Collider, Position } from '../components/core';
+import { isActive } from '../combat/life';
 
 const OFFSET = 32768;
 
@@ -20,6 +21,7 @@ export class SpatialHash {
     for (const list of this.used) list.length = 0;
     this.maxRadius = 0;
     for (const e of world.query(Position, Collider).entities) {
+      if (!isActive(world, e)) continue; // dead heroes neither block nor get found
       const p = world.getOrThrow(e, Position);
       const r = world.getOrThrow(e, Collider).radius;
       if (r > this.maxRadius) this.maxRadius = r;

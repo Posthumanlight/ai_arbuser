@@ -38,7 +38,8 @@ function measure(): number[] {
   };
   const sim = createSimulation({
     seed: 1,
-    data: buildRegistry({ units: [DUMMY_UNIT, CHASER_UNIT], map: ARENA_MAP }),
+    // Movement only: auto-attacks stripped so the crowd scenario stays the M2/M3 one (fights kill heroes and reshape it).
+    data: buildRegistry({ units: [DUMMY_UNIT, CHASER_UNIT].map((u) => ({ ...u, attack: undefined })), map: ARENA_MAP }),
     extraSystems: [start, stop],
   });
   HEROES.forEach((at, i) => sim.spawnUnit(DUMMY_UNIT.id, { at, zone: 'arena', team: 'heroes', owner: `bench${i}` as PlayerId }));

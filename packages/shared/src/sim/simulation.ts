@@ -6,6 +6,9 @@ import type { Vec2 } from '../math/vec2';
 import {
   Collider,
   Facing,
+  Health,
+  Mana,
+  Modifiers,
   Motion,
   Owner,
   PathState,
@@ -13,6 +16,7 @@ import {
   Stats,
   Team,
   UnitKind,
+  UnitStats,
   Visual,
   Zone,
   type TeamId,
@@ -30,7 +34,6 @@ import { FlowFields } from './movement/flowField';
 import { NavGrid } from './movement/navGrid';
 import { OccupancyGrid } from './movement/occupancy';
 import { SpatialHash } from './movement/spatialHash';
-import { overlapsAny } from './movement/kernel';
 import { createWorldEnv } from './movement/kernel/worldEnv';
 import { createEngagementSlotSystem } from './movement/systems/engagementSlotSystem';
 import { createFlowFieldSystem } from './movement/systems/flowFieldSystem';
@@ -39,10 +42,27 @@ import { createOccupancySystem } from './movement/systems/occupancySystem';
 import { createPathSystem } from './movement/systems/pathSystem';
 import { createSpatialIndexSystem } from './movement/systems/spatialIndexSystem';
 import { createSteeringSystem } from './movement/systems/steeringSystem';
-import { clampToZone, insideShape } from './movement/zoneClamp';
 import { DT, SIM_PHASES, type SimPhase } from './phases';
 import { createRng } from './rng';
-import { createStats } from './stats/stats';
+import { createRegenSystem } from './stats/regenSystem';
+import { createStatRecomputeSystem } from './stats/statRecomputeSystem';
+import { StatService } from './stats/statService';
+import { DamageService } from './combat/damageService';
+import { EffectQueue } from './effects/effectQueue';
+import { createEffectResolveSystem } from './effects/effectResolveSystem';
+import { createWorldTargetEnv } from './targeting/worldTargetEnv';
+import { createDeathSystem } from './combat/deathSystem';
+import { AttackState, AutoAttack, createAttackState, createAutoAttackSystem } from './combat/autoAttack';
+import { createProjectileSystem } from './combat/projectile';
+import { AbilityCooldowns, AbilitySet } from './abilities/abilitySet';
+import { createCastSystem } from './abilities/castSystem';
+import { createRespawnSystem } from './combat/respawnSystem';
+import { despawnUnit } from './spawn/despawnUnit';
+import { findFreeSpot } from './spawn/findFreeSpot';
+import { ProgressService } from './progression/progressService';
+import { TeamProgress } from './progression/teamProgress';
+import { xpToNext } from '../data/progression';
+import { createStatsData } from './stats/stats';
 
 export interface SpawnOptions {
   readonly at: Vec2;
@@ -61,6 +81,10 @@ export interface Simulation {
   readonly tick: number;
   /** Read-only inspection of the sim's services (debug visualisation, tests). Do not mutate from outside. */
   readonly services: Readonly<SimServices>;
+  /** Stat modifiers and final stats (items, statuses, debug tooling write through it). */
+  readonly stats: StatService;
+  /** Team XP and level. */
+  readonly progress: ProgressService;
   step(inbox: readonly QueuedIntent[]): StepResult;
   spawnUnit(defId: string, o: SpawnOptions): EntityId;
   despawn(e: EntityId): void;
@@ -87,49 +111,49 @@ function defaultSystems(): System[] {
     createSteeringSystem(),
     createIntegrateSystem(), // MOBA-style resolution: slide or stay, never push (ADR 0009)
     createSpatialIndexSystem(), // settled positions for later phases
+    createCastSystem(), // phase casting: validate, pay, cooldown, enqueue ability effects
+    createAutoAttackSystem(), // phase combat: swings enqueue melee damage
+    createProjectileSystem(), // phase combat: skillshots sweep for their first hit
+    createEffectResolveSystem(), // phase effects: drains the effect queue (damage, selections)
+    createStatRecomputeSystem(), // phase stats: dirty units only
+    createRegenSystem(), // phase stats, after recompute: never above the new max
+    createDeathSystem(), // phase death: Dying → dead hero / removed creep (+ bounty XP)
+    createRespawnSystem(), // phase director: dead heroes come back after RESPAWN_SECONDS
   ];
 }
-
-const SPAWN_SEARCH_STEP = 0.25;
-const SPAWN_SEARCH_RINGS = 60;
-const SPAWN_SEARCH_ANGLES = 16;
 
 /** Composition root of the simulation — shared by server, tests and (later) the client predictor. */
 export function createSimulation(o: SimulationOptions): Simulation {
   const world = new World();
   const events = new EventQueue();
+  // Singleton match entity, created first: holds the shared team progress (progression.md).
+  const matchEntity = world.create();
+  world.add(matchEntity, TeamProgress, { xp: 0, level: 1, xpToNext: xpToNext(1) });
+  world.flush();
+  const teamLevel = { teamLevel: (): number => world.getOrThrow(matchEntity, TeamProgress).level };
   const map = o.data.map();
   const nav = new NavGrid(map);
+  const statService = new StatService(world, teamLevel);
+  const spatial = new SpatialHash();
+  const zones = new Map<ZoneId, ZoneShape>(map.zones.map((z) => [z.id, z.shape]));
+  const progress = new ProgressService(world, events, statService, matchEntity);
   const services: SimServices = {
     nav,
-    spatial: new SpatialHash(),
+    spatial,
     occupancy: new OccupancyGrid(nav),
     flow: new FlowFields(nav, map.zones.map((z) => z.id)),
     slots: new EngagementSlots(SLOT_TUNING),
     ai: new AiCommandQueue(),
-    zones: new Map<ZoneId, ZoneShape>(map.zones.map((z) => [z.id, z.shape])),
+    zones,
     obstacles: map.obstacles,
+    stats: statService,
+    effects: new EffectQueue(),
+    damage: new DamageService(world, statService, events),
+    targets: createWorldTargetEnv(world, { spatial, obstacles: map.obstacles, zones }),
+    progress,
   };
 
-  /** Nearest point (deterministic ring search) where a unit of `radius` overlaps nothing. */
   const moveEnv = createWorldEnv(world, services);
-  const findFreeSpot = (at: Vec2, radius: number, zone: ZoneId): Vec2 => {
-    const shape = services.zones.get(zone);
-    services.spatial.rebuild(world);
-    const isFree = (p: Vec2): boolean => !overlapsAny(moveEnv, null, zone, radius, p);
-    const start = { x: at.x, y: at.y };
-    if (shape) clampToZone(start, radius, shape);
-    if (isFree(start)) return start;
-    for (let ring = 1; ring <= SPAWN_SEARCH_RINGS; ring++) {
-      for (let k = 0; k < SPAWN_SEARCH_ANGLES; k++) {
-        const a = (k / SPAWN_SEARCH_ANGLES) * Math.PI * 2;
-        const p = { x: start.x + Math.cos(a) * ring * SPAWN_SEARCH_STEP, y: start.y + Math.sin(a) * ring * SPAWN_SEARCH_STEP };
-        if (shape && !insideShape(p.x, p.y, shape, radius)) continue;
-        if (isFree(p)) return p;
-      }
-    }
-    return start;
-  };
   const byPhase = new Map<SimPhase, System[]>(SIM_PHASES.map((p) => [p, []]));
   for (const s of [...defaultSystems(), ...(o.extraSystems ?? [])]) byPhase.get(s.phase)!.push(s);
 
@@ -146,6 +170,8 @@ export function createSimulation(o: SimulationOptions): Simulation {
   return {
     world,
     services,
+    stats: services.stats,
+    progress,
     get tick() {
       return ctx.tick;
     },
@@ -163,7 +189,7 @@ export function createSimulation(o: SimulationOptions): Simulation {
 
     spawnUnit(defId, s) {
       const def = o.data.unit(defId);
-      const at = findFreeSpot(s.at, def.radius, s.zone);
+      const at = findFreeSpot(world, services, moveEnv, s.at, def.radius, s.zone);
       const e = world.create();
       world.add(e, Position, at);
       world.add(e, Facing, { angle: 0 });
@@ -174,19 +200,34 @@ export function createSimulation(o: SimulationOptions): Simulation {
       world.add(e, Visual, { visualId: def.visual });
       world.add(e, Motion, { vx: 0, vy: 0, goal: null, lastDist: Infinity, stuckTicks: 0 });
       world.add(e, PathState, { points: [], index: 0, pending: false, requestedAt: 0, lastReplanTick: Number.NEGATIVE_INFINITY, planX: at.x, planY: at.y });
-      world.add(e, Stats, createStats(def.stats));
+      world.add(e, Stats, createStatsData(def.stats));
+      world.add(e, Modifiers, { list: [] });
+      world.add(e, UnitStats, { maxHp: 0, maxMana: 0, moveSpeed: 0, attackRange: 0 });
       if (def.brain) world.add(e, Brain, { kind: def.brain.kind, target: null, targetSince: 0, nextThinkAt: nextThinkTick(ctx.tick, e, def.brain.thinkInterval) });
       if (s.owner !== undefined) world.add(e, Owner, { player: s.owner });
+      if (def.abilities) {
+        const slots: Record<string, { abilityId: string; readyAt: number; startedAt: number }> = {};
+        for (const [slot, id] of Object.entries(def.abilities)) if (id !== undefined) slots[slot] = { abilityId: id, readyAt: 0, startedAt: 0 };
+        world.add(e, AbilitySet, { slots, pending: null, casting: null });
+        world.add(e, AbilityCooldowns, { qId: def.abilities.Q ?? '', qReadyAt: 0, qStartedAt: 0 });
+      }
+      if (def.attack) {
+        world.add(e, AutoAttack, { windupFrac: def.attack.windupFrac });
+        world.add(e, AttackState, createAttackState());
+      }
+      world.flush();
+      services.stats.recompute(e); // valid finals before the first tick
+      // Spawn at full; units without mana get no Mana component.
+      world.add(e, Health, { hp: services.stats.get(e, 'maxHp') });
+      const maxMana = services.stats.get(e, 'maxMana');
+      if (maxMana > 0) world.add(e, Mana, { mp: maxMana });
       world.flush();
       events.emit({ type: 'unitSpawned', unit: e });
       return e;
     },
 
     despawn(e) {
-      if (!world.alive(e)) return;
-      world.destroy(e);
-      world.flush();
-      events.emit({ type: 'unitDespawned', unit: e });
+      despawnUnit(world, services, events, e);
     },
 
     stateHash: () => hashWorld(world, ctx.tick),

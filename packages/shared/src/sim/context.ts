@@ -10,6 +10,11 @@ import type { NavGrid } from './movement/navGrid';
 import type { OccupancyGrid } from './movement/occupancy';
 import type { SpatialHash } from './movement/spatialHash';
 import type { SimPhase } from './phases';
+import type { StatService } from './stats/statService';
+import type { DamageService } from './combat/damageService';
+import type { EffectQueue } from './effects/effectQueue';
+import type { TargetEnv } from './targeting/targetEnv';
+import type { ProgressService } from './progression/progressService';
 import type { Rng } from './rng';
 
 export interface SimServices {
@@ -26,6 +31,16 @@ export interface SimServices {
   readonly zones: ReadonlyMap<ZoneId, ZoneShape>;
   /** Static pillars from the map (solid for movement; already baked into `nav`). */
   readonly obstacles: readonly CircleObstacle[];
+  /** The only writer of final stats; consumers should type against ReadonlyStats. */
+  readonly stats: StatService;
+  /** Effect requests waiting for the `effects` phase. */
+  readonly effects: EffectQueue;
+  /** The only HP reducer. */
+  readonly damage: DamageService;
+  /** Target selection over the world (spatial hash broadphase). */
+  readonly targets: TargetEnv;
+  /** Team XP and level (kill bounties, rounds). */
+  readonly progress: ProgressService;
 }
 
 /** Everything a system may depend on (DIP: no globals, all injected). */

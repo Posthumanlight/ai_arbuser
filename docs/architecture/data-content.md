@@ -13,7 +13,12 @@
 data/
   ids.ts                # branded id types + helpers
   scalar.ts             # Scalar type + evaluateScalar()
-  stats.ts              # StatId list, defaults, clamps
+  stats.ts              # STAT_CLAMPS (the stat list is STAT_KEYS in sim/stats)
+  units/                # M3 grey-box units: UnitDef { stats: { base, growth? } } (growth = per team level, heroes)
+  debug.ts              # dev-only stat presets (haste/surge/slow), hurt fraction
+  scalar.ts             # Scalar + evaluateScalar (M4)
+  combat.ts             # damage types, RESPAWN_SECONDS, effect depth/budget (M4)
+  abilities/            # AbilityDef data (M4: arcBolt) + index (ABILITY_DEFS)
   heroes/
     runeguard.ts        # hero def + its abilities + its statuses (co-located)
     voltshot.ts

@@ -18,7 +18,7 @@ class FakeElement extends EventTarget {
 }
 
 const NOOP_VIEW: JoystickView = { show() {}, move() {}, hide() {}, dispose() {} };
-const ZERO: MoveInputLike = { dx: 0, dy: 0, tx: 0, ty: 0, clickSeq: 0 };
+const ZERO: MoveInputLike = { dx: 0, dy: 0, tx: 0, ty: 0, clickSeq: 0, cmd: 0, target: 0 };
 
 const pointer = (type: string, init: { pointerType: string; pointerId?: number; button?: number; x: number; y: number }): Event =>
   Object.assign(new Event(type, { cancelable: true }), {
@@ -31,19 +31,24 @@ const pointer = (type: string, init: { pointerType: string; pointerId?: number; 
 
 const key = (type: string, code: string): Event => Object.assign(new Event(type, { cancelable: true, bubbles: true }), { code, key: code.replace(/^Key/, '').toLowerCase() });
 
-function setup() {
+function setup(opts: { pick?: (at: { x: number; y: number }) => number | null } = {}) {
+  const casts: { slot: string; x: number; y: number }[] = [];
   const el = new FakeElement();
   const data = {} as MoveInputLike; // like the SDK's reflected instance: fields start undefined
   const frames: MoveInputLike[] = [];
   const sender = new MoveInputSender({ data, send: () => frames.push({ ...data }) });
   const camera = new CameraRig(W / H).camera;
   camera.updateMatrixWorld(); // the renderer does this every frame
-  const detach = attachMoveControls(el as unknown as HTMLElement, () => camera, sender, { joystickView: () => NOOP_VIEW });
+  const detach = attachMoveControls(el as unknown as HTMLElement, () => camera, sender, {
+    joystickView: () => NOOP_VIEW,
+    pick: opts.pick,
+    cast: (slot, at) => casts.push({ slot, x: at.x, y: at.y }),
+  });
   /** One sim step's worth of sending (the Prediction pacer calls sendStep once per due step). */
   const steps = (n: number) => {
     for (let i = 0; i < n; i++) sender.sendStep();
   };
-  return { el, frames, steps, detach };
+  return { el, frames, steps, detach, casts, camera };
 }
 
 describe('move controls', () => {
@@ -130,5 +135,84 @@ describe('move controls', () => {
     el.dispatchEvent(pointer('pointerup', { pointerType: 'touch', pointerId: 2, x: 100, y: 0 }));
     steps(1);
     expect(frames[0]).toMatchObject({ dx: 1, dy: 0 });
+  });
+});
+
+describe('combat controls (M4)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const stubKeys = () => {
+    const win = new EventTarget();
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', new EventTarget());
+    return win;
+  };
+
+  it('right-click on an enemy focuses it (attackUnit); on the ground it moves', () => {
+    const { el, frames, steps } = setup({ pick: (at) => (at.x > 1 ? 7 : null) });
+    el.dispatchEvent(pointer('pointerdown', { pointerType: 'mouse', button: 2, x: W * 0.8, y: H * 0.5 }));
+    steps(1);
+    expect(frames[0]).toMatchObject({ cmd: 2, target: 7, clickSeq: 1 });
+    el.dispatchEvent(pointer('pointerdown', { pointerType: 'mouse', button: 2, x: W * 0.2, y: H * 0.5 }));
+    steps(1);
+    expect(frames[1]).toMatchObject({ cmd: 0, clickSeq: 2 });
+  });
+
+  it('A then left-click sends one attack-move; Esc disarms; Q and A never move the unit', () => {
+    const win = stubKeys();
+    const { el, frames, steps, casts } = setup();
+    win.dispatchEvent(key('keydown', 'KeyA'));
+    steps(1);
+    expect(frames[0]).toEqual(ZERO);
+    el.dispatchEvent(pointer('pointerdown', { pointerType: 'mouse', button: 0, x: W * 0.8, y: H * 0.5 }));
+    steps(1);
+    expect(frames[1]).toMatchObject({ cmd: 1, clickSeq: 1 });
+    el.dispatchEvent(pointer('pointerdown', { pointerType: 'mouse', button: 0, x: W * 0.8, y: H * 0.5 }));
+    steps(1);
+    expect(frames[2]!.clickSeq).toBe(1); // disarmed after one use
+    win.dispatchEvent(key('keydown', 'KeyA'));
+    win.dispatchEvent(key('keydown', 'Escape'));
+    el.dispatchEvent(pointer('pointerdown', { pointerType: 'mouse', button: 0, x: W * 0.8, y: H * 0.5 }));
+    steps(1);
+    expect(frames[3]!.clickSeq).toBe(1);
+    // Q casts toward the cursor (a callback), it is not a movement command.
+    el.dispatchEvent(pointer('pointermove', { pointerType: 'mouse', x: W * 0.8, y: H * 0.5 }));
+    win.dispatchEvent(key('keydown', 'KeyQ'));
+    steps(1);
+    expect(frames[4]!.clickSeq).toBe(1);
+    expect(casts).toHaveLength(1);
+    expect(casts[0]!.slot).toBe('Q');
+    expect(casts[0]!.x).toBeGreaterThan(1);
+  });
+
+  it('a tap on an enemy focuses it; a joystick drag never does', () => {
+    const { el, frames, steps } = setup({ pick: () => 9 });
+    el.dispatchEvent(pointer('pointerdown', { pointerType: 'touch', x: W * 0.8, y: 300 }));
+    el.dispatchEvent(pointer('pointerup', { pointerType: 'touch', x: W * 0.8, y: 300 }));
+    steps(1);
+    expect(frames[0]).toMatchObject({ cmd: 2, target: 9, dx: 0, dy: 0 });
+    el.dispatchEvent(pointer('pointerdown', { pointerType: 'touch', pointerId: 3, x: 200, y: 400 }));
+    el.dispatchEvent(pointer('pointermove', { pointerType: 'touch', pointerId: 3, x: 400, y: 400 }));
+    el.dispatchEvent(pointer('pointerup', { pointerType: 'touch', pointerId: 3, x: 400, y: 400 }));
+    steps(1);
+    expect(frames[1]!.clickSeq).toBe(1); // no new command from the drag
+  });
+});
+
+describe('Q aims at the current cursor ground point', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('re-projects the cursor when the camera has moved', () => {
+    const win = new EventTarget();
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', new EventTarget());
+    const { el, casts, camera } = setup();
+    el.dispatchEvent(pointer('pointermove', { pointerType: 'mouse', x: W * 0.5, y: H * 0.5 }));
+    win.dispatchEvent(key('keydown', 'KeyQ'));
+    camera.position.x += 5; // the camera follows the hero; the mouse did not move
+    camera.updateMatrixWorld();
+    win.dispatchEvent(key('keydown', 'KeyQ'));
+    expect(casts).toHaveLength(2);
+    expect(casts[1]!.x - casts[0]!.x).toBeCloseTo(5, 3);
   });
 });

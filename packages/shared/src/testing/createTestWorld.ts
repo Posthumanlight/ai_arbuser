@@ -1,6 +1,8 @@
 import type { EntityId } from '../ecs';
 import type { ArenaMapDef, ZoneId } from '../data/maps/types';
 import { buildRegistry } from '../data/registry';
+import { ABILITY_DEFS } from '../data/abilities';
+import type { AbilityDef } from '../sim/abilities/types';
 import { CHASER_UNIT } from '../data/units/chaser';
 import { DUMMY_UNIT } from '../data/units/dummy';
 import type { UnitDef } from '../data/units/types';
@@ -22,11 +24,16 @@ export interface TestWorld {
 }
 
 /** Same composition root as the server, without the network. */
-export function createTestWorld(o: { seed?: number; units?: readonly UnitDef[]; map?: ArenaMapDef } = {}): TestWorld {
+/**
+ * `combat: false` strips auto-attacks from the stock units (same ids), for movement scenarios that must not
+ * turn into fights.
+ */
+export function createTestWorld(o: { seed?: number; units?: readonly UnitDef[]; abilities?: readonly AbilityDef[]; map?: ArenaMapDef; combat?: boolean } = {}): TestWorld {
+  const stock: UnitDef[] = [DUMMY_UNIT, CHASER_UNIT].map((u) => (o.combat === false ? { ...u, attack: undefined } : u));
   const sim = createSimulation({
     seed: o.seed ?? 1,
     // Default: the demo arena without pillars, so mechanics tests are independent of the layout.
-    data: buildRegistry({ units: [DUMMY_UNIT, CHASER_UNIT, ...(o.units ?? [])], map: o.map ?? OPEN_ARENA_MAP }),
+    data: buildRegistry({ units: [...stock, ...(o.units ?? [])], abilities: [...ABILITY_DEFS, ...(o.abilities ?? [])], map: o.map ?? OPEN_ARENA_MAP }),
   });
   let queued: QueuedIntent[] = [];
   let seq = 0;

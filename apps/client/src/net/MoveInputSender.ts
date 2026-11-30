@@ -1,4 +1,4 @@
-import { sanitizeMoveInput, zeroMoveInput, type MoveInputLike } from '@arena/shared';
+import { MOVE_CMD, sanitizeMoveInput, zeroMoveInput, type MoveInputLike } from '@arena/shared';
 
 /** The slice of the SDK's `InputHandle` this sender needs (`room.input()`). */
 export interface MoveInputHandle {
@@ -29,6 +29,8 @@ export class MoveInputSender implements MoveCommandSink {
   private clickX = 0;
   private clickY = 0;
   private clickPending = false;
+  private clickCmd: number = MOVE_CMD.move;
+  private clickTarget = 0;
   private sentStickHeld = false;
   private disposed = false;
 
@@ -42,8 +44,24 @@ export class MoveInputSender implements MoveCommandSink {
   }
 
   click(x: number, y: number): void {
+    this.stage(MOVE_CMD.move, x, y, 0);
+  }
+
+  /** Focus an enemy unit (walk into range and attack it); same ordered channel as moves (ADR 0011). */
+  attackUnit(target: number): void {
+    this.stage(MOVE_CMD.attackUnit, this.clickX, this.clickY, target);
+  }
+
+  /** Walk to (x, y), engaging enemies that come into range on the way. */
+  attackMove(x: number, y: number): void {
+    this.stage(MOVE_CMD.attackMove, x, y, 0);
+  }
+
+  private stage(cmd: number, x: number, y: number, target: number): void {
+    this.clickCmd = cmd;
     this.clickX = x;
     this.clickY = y;
+    this.clickTarget = target;
     this.clickPending = true;
   }
 
@@ -61,6 +79,8 @@ export class MoveInputSender implements MoveCommandSink {
     if (this.clickPending) {
       d.tx = this.clickX;
       d.ty = this.clickY;
+      d.cmd = this.clickCmd;
+      d.target = this.clickTarget;
       d.clickSeq = (d.clickSeq + 1) & 0xffff;
       this.clickPending = false;
     }

@@ -3,6 +3,8 @@
 > **Phases:** `casting` (`CastSystem`), `effects` (`EffectResolveSystem`) · **Location:** `shared/src/sim/abilities/`, `shared/src/sim/effects/`
 > **Rules:** [design/heroes.md](../../design/heroes.md#kit-structure) · **Decisions:** [ADR 0005](../../adr/0005-data-driven-effect-pipeline.md), [ADR 0008](../../adr/0008-team-xp-level-scaled-abilities.md)
 
+> **Status (M4):** built: `AbilityDef` data, `Scalar`/`evaluateScalar`, `validateCast` (shared by server and HUD), `CastSystem` (mana, cooldown with haste, cast time, aim: direction to the clicked point, the facing when the point is on the caster, clamped to range), the effect queue with handlers `damage`, `spawnProjectile`, `select`, and the target toolkit (`selectTargets` circle/cone/line with sort and max, `countTargets`, `firstOnRay`). Demo ability: Arc Bolt (Q). *Planned:* unit targeting, channels, statuses, areas, motion, triggers, scripts.
+
 ## Purpose
 One data-driven model for **everything that does something**:
 - hero abilities
@@ -61,8 +63,8 @@ interface TargetFilter {
   `level` is the **team level** (`LevelSource`). Enemies use their spawn round as their level, so the same formulas scale enemy abilities (DRY).
 - The owner's example `damage = level × 5 + attack power` is written `{ perLevel: 5, ratios: { attackDamage: 1 } }`.
 - Cooldowns and costs may scale too (e.g. `cooldown: { base: 10, perLevel: -0.1, min: 6 }`). **Always clamp** decreasing values, because levels are uncapped. The registry rejects a decreasing Scalar without `min`.
-- **Snapshot rule:** values are evaluated when the effect resolves. Statuses snapshot `level` at application, so a DoT doesn't change mid-way.
-- **Unlock:** `CastSystem` rejects a cast while `teamLevel < unlockLevel` (`intentRejected: 'locked'`). The HUD greys out the button and shows the unlock level.
+- **Snapshot rule (M4):** the source's stats and the level are snapshotted once, when the attack or cast first enqueues (`EffectContext.sourceStats`); nested effects share the snapshot. A projectile therefore still resolves after its caster died, and a buff gained mid-flight doesn't change a bolt already fired. Statuses snapshot `level` at application, so a DoT doesn't change mid-way.
+- **Unlock:** `CastSystem` rejects a cast while `teamLevel < unlockLevel` (`castRejected { reason: 'locked' }`). The HUD greys out the button and shows the unlock level.
 
 ## Cast lifecycle (`CastSystem`)
 1. A `cast` intent arrives. It is validated by the shared `validateCastTarget(view, caster, ability, target)`:
@@ -131,6 +133,8 @@ type TargetSelector =
   | { kind: 'areaContents'; filter: TargetFilter };                          // inside the current Area
 ```
 Every selector applies `canInteract(source, unit, filter)`: team, **same zone**, targetable and alive. Duel isolation therefore comes for free ([match-director](match-director.md#duel-orchestration)).
+
+**As built (M4):** `selectTargets(env, query, out)` works over a `TargetEnv` interface implemented on the server (world + spatial hash) and on the client (mirror, for aim assist): one implementation, both sides. A unit is inside a shape when its body overlaps it. `nearest` sorts from the shape's origin; ties go to the lower entity id. `firstOnRay` sweeps a circle along a segment and reports the first unit it touches, unless a pillar or the zone edge comes first (skillshots, line checks). Cast rejections are a unit-addressed `castRejected { unit, slot, reason }` event (`noAbility`, `dead`, `locked`, `cooldown`, `mana`, `busy`).
 
 ## Effect resolution (`EffectResolveSystem`)
 - Every producer (casts, attacks, projectiles, areas, statuses, triggers, the boss phase `onEnter`) **enqueues** `EffectRequest { effect, ctx }` into the `EffectQueue` service.

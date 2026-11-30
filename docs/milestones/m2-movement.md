@@ -18,7 +18,7 @@
 
 ## Calls made (*my call*)
 - Chasers surround the nearest hero and idle; there's no combat yet.
-- Full body-blocking is allowed (ADR 0009). A hero can be trapped by a ring of chasers; flagged for playtest.
+- Full body-blocking is kept (ADR 0009). A hero CAN be fully trapped by a ring of chasers; this is intended. **Owner decision 2026-11-28:** once combat exists the hero kills its way out; revisit if playtests show soft-locks.
 - Debug features are server-gated by `ARENA_DEBUG=1` (set by `npm run dev`) and client-gated by `import.meta.env.DEV`.
 - **Joystick input:** after **5 ticks** (250 ms) with no joystick packets, the server treats the stick as released. This covers mobile tab backgrounding and lost packets.
 - **Joystick overrides an active right-click move.** Releasing the stick stops the unit. (Desktop and mobile don't mix in practice.)
@@ -48,5 +48,5 @@ Results of the final gate (2026-11-27). "Not verified" means nobody has checked 
 6. **Playwright:**
    - Desktop: right-click moves; holding W/A/S/D for 1 s does not. **PASS.** Sabotage check: with the right-click button check broken the right-click test failed, restored afterwards.
    - Mobile (Pixel 7 landscape, CDP touch, Chromium): a joystick drag moves the unit; taps on both screen halves do not. **PASS.**
-   - Crowd (`?chasers=100`, server in debug mode): **PASS** with draw calls ≤ 150. **Deviation from the plan:** the hero spawns inside the ring of 100 chasers and is body-blocked by it (ADR 0009, "a hero can be trapped by a ring of chasers"), so a right-click moved it only about 0.2 units. The test therefore asserts the draw-call budget with the crowd up, then clears the chasers (key X) and checks the hero moves. "Hero moves through a 100-unit crowd" is **not met** and needs an owner decision (see the first *Calls made* item).
+   - Crowd (server in debug mode): **PASS.** With 100 chasers alive (>= 60 asserted) a hero standing at the arena wall, outside the chaser spawn spiral, moves more than 1 unit after a right-click, with draw calls <= 150; a second check clears the crowd (key X) and moves. Sabotage check: with the second right-click dropped, the movement assertion failed. **Amended 2026-11-28 (owner decision, ADR 0009):** the original criterion "hero moves through the crowd" is replaced by "a hero can move with a large crowd present while it is not encircled; full encirclement trapping the hero is intended (see the body-blocking bullet under *Calls made*)". A hero that spawns inside the 100-chaser ring is trapped by design (it moved about 0.2 units).
 7. **Manual (owner): not verified.** A phone over the LAN, with and without latency; chasers flow around pillars and surround heroes.

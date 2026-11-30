@@ -34,12 +34,19 @@ class MatchRoom extends Room<MatchState> {
 |---|---|---|
 | `dx`, `dy` | ±1 | Joystick direction (0,0 = released) |
 | `tx`, `ty` | ±1000 | Right-click target point |
-| `clickSeq` | counter | A new value = a new click target |
+| `clickSeq` | counter | A new value = a new click command |
+| `cmd` | 0..2 | The click command ([ADR 0011](../adr/0011-commands-on-input-channel.md)): 0 move to (tx, ty), 1 attack-move to (tx, ty), 2 attack unit `target` |
+| `target` | entity id (u32) | The focused unit for `cmd` 2 |
 
 - **Sanitize:** the room's `sanitize` clamps every field from `MOVE_INPUT_FIELDS` (non-finite becomes 0). A bad frame never disconnects the sender. There is no user `seq`: the SDK's ack counts consumed frames.
-- **Consumption:** one frame per player per tick. `InputAdapter` (server) turns it into `moveDir` / `moveTo` / `stop` using the shared `readMoveFrame`. The stick overrides an active click move, releasing the stick stops the unit, and 5 idle ticks (250 ms, no packet) auto-release a held stick. Idle catch-up steps (same room-clock time as the previous step) do not count.
+- **Consumption:** one frame per player per tick. `InputAdapter` (server) turns it into `moveDir` / `moveTo` / `attackMove` / `attack` / `stop` using the shared `readMoveFrame` (a changed `clickSeq` is a new click command; `cmd` picks move, attack-move or attack unit). The stick overrides an active click command (a click while the stick is held is dropped), releasing the stick stops the unit, and 5 idle ticks (250 ms, no packet) auto-release a held stick. Idle catch-up steps (same room-clock time as the previous step) do not count.
 - **Backlog:** more than `MOVE_INPUT_MAX_BACKLOG` (2) queued frames collapse to the newest, with the skipped ones acked.
 - **Pitfall:** `setFixedTimestep` does not patch, and with `patchRate = null` Colyseus 0.18.30 starts a 16 ms clock interval that starves the fixed step. The room re-assigns `patchRate = null` after `setFixedTimestep` and calls `broadcastPatch()` once per tick.
+
+### Gameplay messages (client → server)
+| Type | Payload | Notes |
+|---|---|---|
+| `cast` | `{ slot, x, y }` | Cast the ability in `slot` toward the sim point. Parsed by hand (`parseCast`: known slot, finite coordinates within ±1000); invalid → dropped and counted, sender stays connected. Queued into the next tick's inbox after the movement frames. Not predicted |
 
 ### Other messages (client → server)
 | Type | Payload | Notes |
@@ -48,8 +55,13 @@ class MatchRoom extends Room<MatchState> {
 | `debug:spawnChasers` | `{ n }` | Integer 1..`DEBUG_MAX_CHASERS`. Ignored unless `ARENA_DEBUG=1` |
 | `debug:clearChasers` | `{}` | Same gate |
 | `debug:viz` | `{ on }` | Subscribes the sender to `debug:vizData` (path, flow field, claimed slots; every 500 ms) |
+| `debug:grantLevel` | `{}` | Grants exactly the XP missing for the next team level |
+| `debug:modifier` | `{ preset }` | One more stack of `haste` / `surge` / `slow` (`DEBUG_MOD_PRESETS`) on the sender's hero, at most 5 per preset. An invalid preset is dropped (`droppedMessages`) |
+| `debug:clearModifiers` | `{}` | Removes every debug modifier from the sender's hero |
+| `debug:spawnPosts` | `{}` | Two still, harmless training posts 4 and 6 units east of the sender's hero (deterministic e2e targets) |
+| `debug:hurt` | `{}` | Sender's hero hp and mana to 30% of max (dev-only direct write; there is no damage pipeline yet) |
 
-Server → client debug: `debug:stats` (movement ms, step ms; every 500 ms to everyone in debug mode) and `debug:vizData`. They are parsed by hand, because Colyseus `validate()` disconnects the sender on an invalid payload.
+Server → client debug: `debug:stats` (movement ms, step ms; every 500 ms to everyone in debug mode), `debug:heroStats` (`HeroStatsData`: the receiver's own hero's finals, moveSpeed breakdown and modifiers; every 500 ms, each client only its own) and `debug:vizData`. They are parsed by hand, because Colyseus `validate()` disconnects the sender on an invalid payload.
 
 ## Sync adapter (server → client state)
 
@@ -74,11 +86,14 @@ export const AbilitySet = defineComponent<AbilitySetData>('abilities', {
 | `str` | String id | Def ids, visual ids |
 | custom codec | Registered encoder/decoder pair | Ability slots, status lists |
 
-`to`: `'all'` (default), `'owner'` (fields only the owning player needs, e.g. `Intent.seq`, exact gold of others if hidden), `'team'`. Everyone in a match is on the same team, so v1 mostly uses `all` and `owner`. Area-of-interest filtering (`nearby`) is **YAGNI** until profiling shows we need it; the arena is small.
+`to`: `'all'` (default), `'owner'` (fields only the owning player needs, e.g. an owner-only resource or exact gold of others if hidden; movement acks come from the Colyseus input channel, there is no intent `seq`), `'team'`. Everyone in a match is on the same team, so v1 mostly uses `all` and `owner`. Area-of-interest filtering (`nearby`) is **YAGNI** until profiling shows we need it; the arena is small.
+
+### Synced components (M3, M4)
+`position`, `facing`, `collider`, `zone`, `owner`, `unitKind`, `visual`, `team`, plus `unitStats` (`maxHp` u32, `maxMana` u32, `moveSpeed` f32), `health` (`hp` u32), `mana` (`mp` u32) and `teamProgress` (`xp`, `level`, `xpToNext` u32, on the match singleton only). M4 adds `unitStats.attackRange` (f32), `dead` (`respawnAt` u32), `abilityCooldowns` (`qId`, `qReadyAt`, `qStartedAt`) and `projectileView` (`radius` f32, projectiles only). The list lives in `sim/components/synced.ts`. Clients treat an entity as a unit only when it has a `unitKind` (projectiles and the match singleton have none).
 
 ### Adapter responsibilities
 1. **At startup:** iterate the registered components that have `sync`, and build one Schema class per component plus `NetEntity` (a map of optional component children) and `MatchState { entities: MapSchema<NetEntity>; players: MapSchema<PlayerInfo>; match: MatchInfo }`. If runtime Schema creation isn't supported, generate the Schema source from the specs at build time (same specs, so still DRY).
-2. **Every tick:** for each synced component store, compare each value with the last raw value written for that field (remembered by the adapter), assign only the changed ones, and clear child components that were removed from the sim. Add and remove `NetEntity` entries when entities spawn or die.
+2. **Every tick:** for each synced component store, compare each value with the last value written for that field (remembered by the adapter), assign only the changed ones. Integer wire types (`u8`/`u16`/`u32`) are rounded **before** the comparison, so fractional regen writes only when the whole number changes, and clear child components that were removed from the sim. Add and remove `NetEntity` entries when entities spawn or die.
 3. **Visibility:** apply `StateView` rules per client for `owner` fields.
 
 ### Bandwidth budget (*draft*)
@@ -95,7 +110,7 @@ Each tick, `EventRelay` keeps only client-relevant `SimEvent`s (casts, attacks, 
 **Scope:** only the **own hero's movement** is predicted, plus the *start* of a cast animation for responsiveness. Damage, cooldowns, statuses and gold are never predicted.
 
 1. The client samples the joystick (or a right-click target) into a `MoveInput` and sends it through the input channel, at most once per 50 ms tick. An input *edge* (stick start or stop, new click) is pulled forward by borrowing from the next interval, so the average stays 20 frames/s.
-2. `Prediction` (`apps/client/src/net/Prediction.ts`) uses the SDK's **`SimReconciler`** to predict each sent frame with the **shared movement kernel** (`predictHero.ts`, `clientEnv.ts`: steering, avoidance and collision against mirrored neighbours and the shared `NavGrid`). The stick is `Math.fround`-rounded so client and server read the same value.
+2. `Prediction` (`apps/client/src/net/Prediction.ts`) uses the SDK's **`SimReconciler`** to predict each sent frame at the hero's **synced `unitStats.moveSpeed`** (haste, slow and level included; no local movement until it arrives), with the avoidance reach bound from the fastest synced `moveSpeed`, using the **shared movement kernel** (`predictHero.ts`, `clientEnv.ts`: steering, avoidance and collision against mirrored neighbours and the shared `NavGrid`). The stick is `Math.fround`-rounded so client and server read the same value.
 3. The server acks the number of inputs consumed, carried with each patch. On each patch the reconciler resets the hero to the server state, drops acknowledged inputs and **replays** the pending ones.
 4. Small errors are blended out; large errors snap. The rendered position is the predicted pose.
 5. Server-forced motion (dash, knockback, stun) wins: while the synced hero has `ForcedMotion`, or `canMove` is false, prediction pauses. *(Forced motion is not built yet.)*

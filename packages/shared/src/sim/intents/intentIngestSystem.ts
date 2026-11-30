@@ -1,9 +1,14 @@
 import type { EntityId, World } from '../../ecs';
 import type { SimContext, System } from '../context';
-import { Collider, Motion, Owner, PathState, Position, Zone } from '../components/core';
+import { Collider, Motion, Owner, PathState, Team, Zone } from '../components/core';
 import { moveDirection, moveTarget } from '../movement/kernel/goals';
 import type { Vec2 } from '../../math/vec2';
 import type { Intent, PlayerId } from './types';
+import { isActive } from '../combat/life';
+import { AttackState, cancelAttack } from '../combat/autoAttack';
+import { canInteract } from '../targeting/canInteract';
+import { issueFollow, issueMoveTo, stopMoving } from './goals';
+import { AbilitySet } from '../abilities/abilitySet';
 
 /**
  * Rule-validates queued intents and turns them into unit goals. Later intents in a tick win.
@@ -14,23 +19,50 @@ export function createIntentIngestSystem(): System {
   const unitByPlayer = new Map<PlayerId, EntityId>();
   const target: Vec2 = { x: 0, y: 0 }; // scratch for the shared goal helpers
 
+  /** Attack orders: a player's focus chases the target; an AI order only names it (the brain moves the unit). */
+  const applyAttack = (world: World, ctx: SimContext, e: EntityId, intent: Extract<Intent, { type: 'attack' | 'attackMove' }>, trusted: boolean): void => {
+    const s = world.get(e, AttackState);
+    if (!s) return;
+    if (intent.type === 'attack') {
+      const seeker = { self: e, team: world.getOrThrow(e, Team).team, zone: world.getOrThrow(e, Zone).zone };
+      if (!canInteract(ctx.services.targets, seeker, intent.target, { team: 'enemy' })) return;
+      s.target = intent.target;
+      s.moveTo = null;
+      s.chase = !trusted;
+      s.auto = false;
+      if (!trusted) stopMoving(world, e); // AutoAttackSystem walks into range if needed
+      return;
+    }
+    const shape = ctx.services.zones.get(world.getOrThrow(e, Zone).zone);
+    if (!moveTarget(intent.x, intent.y, shape ? world.getOrThrow(e, Collider).radius : 0, shape, target)) return;
+    cancelAttack(s);
+    s.moveTo = { x: target.x, y: target.y };
+    issueMoveTo(world, ctx, e, target.x, target.y);
+  };
+
   const apply = (world: World, ctx: SimContext, e: EntityId, intent: Intent, trusted: boolean): void => {
     const motion = world.get(e, Motion);
     const path = world.get(e, PathState);
-    if (!motion || !path) return;
+    if (!motion || !path || !isActive(world, e)) return; // the dead take no orders
+    if (intent.type === 'cast') {
+      const set = world.get(e, AbilitySet);
+      if (!set) ctx.events.emit({ type: 'castRejected', unit: e, slot: intent.slot, reason: 'noAbility' });
+      else if (Number.isFinite(intent.x) && Number.isFinite(intent.y)) set.pending = { slot: intent.slot, x: intent.x, y: intent.y };
+      return;
+    }
+    if (intent.type === 'attack' || intent.type === 'attackMove') {
+      applyAttack(world, ctx, e, intent, trusted);
+      return;
+    }
+    // Any movement order from a player cancels its attack (moving cancels a windup; recovery still runs).
+    const attack = world.get(e, AttackState);
+    if (attack && !trusted) cancelAttack(attack);
     motion.lastDist = Infinity;
     motion.stuckTicks = 0;
     switch (intent.type) {
-      case 'moveTo': {
-        const shape = ctx.services.zones.get(world.getOrThrow(e, Zone).zone);
-        if (!moveTarget(intent.x, intent.y, shape ? world.getOrThrow(e, Collider).radius : 0, shape, target)) break;
-        motion.goal = { kind: 'point', x: target.x, y: target.y };
-        path.points = [];
-        path.index = 0;
-        path.pending = true;
-        path.requestedAt = ctx.tick;
+      case 'moveTo':
+        issueMoveTo(world, ctx, e, intent.x, intent.y);
         break;
-      }
       case 'moveDir': {
         path.pending = false;
         path.points = [];
@@ -38,11 +70,7 @@ export function createIntentIngestSystem(): System {
         break;
       }
       case 'stop':
-        motion.goal = null;
-        motion.vx = 0;
-        motion.vy = 0;
-        path.pending = false;
-        path.points = [];
+        stopMoving(world, e);
         break;
       case 'seek':
         if (!trusted) break;
@@ -50,18 +78,9 @@ export function createIntentIngestSystem(): System {
         path.points = [];
         motion.goal = { kind: 'flow' };
         break;
-      case 'follow': {
-        const tp = trusted && Number.isFinite(intent.range) ? world.get(intent.target, Position) : undefined;
-        if (!tp) break;
-        motion.goal = { kind: 'follow', target: intent.target, range: intent.range, x: tp.x, y: tp.y, hold: false };
-        path.points = [];
-        path.index = 0;
-        path.pending = true;
-        path.requestedAt = ctx.tick;
-        path.planX = tp.x;
-        path.planY = tp.y;
+      case 'follow':
+        if (trusted) issueFollow(world, ctx, e, intent.target, intent.range);
         break;
-      }
     }
   };
 

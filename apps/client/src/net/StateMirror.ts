@@ -16,6 +16,11 @@ export interface PatchClock {
   smoothedRtt(): number;
 }
 
+/** True for units (anything with a synced unitKind); false for projectiles and the match singleton. */
+export function isUnitEntity(e: MirrorEntity): boolean {
+  return e.components.unitKind !== undefined;
+}
+
 export interface MirrorEntity {
   readonly id: string;
   /** The server entity id as a number (the movement kernel identifies units by number). */
@@ -113,6 +118,13 @@ export class StateMirror {
   private calibrate(sample: number): void {
     if (this.offset === null || sample < this.offset) this.offset = sample;
     else this.offset += (sample - this.offset) * OFFSET_DRIFT;
+  }
+
+  /** Entities that are units (have a position); excludes the match singleton. */
+  unitCount(): number {
+    let n = 0;
+    for (const e of this.entities.values()) if (isUnitEntity(e)) n++;
+    return n;
   }
 
   ownEntity(sessionId: string): MirrorEntity | undefined {

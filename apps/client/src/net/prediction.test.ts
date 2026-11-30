@@ -5,6 +5,11 @@ import {
   NavGrid,
   Position,
   UNIT_DEFS,
+  UnitStats,
+  Dead,
+  CHASER_UNIT,
+  createEffectContext,
+  type EntityId,
   buildRegistry,
   createSimulation,
   readMoveFrame,
@@ -94,7 +99,8 @@ const toIntent = (frame: MoveInputLike, track: { stickHeld: boolean; lastClickSe
  * 75 ms each way, one input frame consumed per 50 ms server tick (backlog collapsed like MatchRoom),
  * every patch carrying the ack. Time advances in 1 ms steps; the client renders at 60 fps.
  */
-function harness() {
+function harness(o: { stats?: boolean } = {}) {
+  const withStats = o.stats ?? true;
   const sim = createSimulation({ seed: 1, data: buildRegistry({ units: UNIT_DEFS, map: ARENA_MAP }) });
   const spawn = ARENA_MAP.zones.find((z) => z.id === 'arena')!.spawnPoints[0]!; // (4, 0): open ground toward the centre
   const unit = sim.spawnUnit(DUMMY_UNIT.id, { at: spawn, zone: 'arena', team: 'heroes', owner: ME });
@@ -103,7 +109,10 @@ function harness() {
 
   let now = 0;
   const toServer: { at: number; frame: MoveInputLike }[] = [];
-  const toClient: { at: number; ack: number; tick: number; x: number; y: number }[] = [];
+  const toClient: { at: number; ack: number; tick: number; x: number; y: number; moveSpeed: number; dead: number | null; others: [string, number, number][] }[] = [];
+  /** Other units mirrored like the real client does (latest server positions). */
+  const others = new Map<string, EntityId>();
+  const speed = () => sim.world.getOrThrow(unit, UnitStats).moveSpeed;
   const queue: MoveInputLike[] = [];
   let consumed = 0;
   let collapses = 0;
@@ -118,6 +127,7 @@ function harness() {
   mirror.setComponent(id, 'zone', { zone: 'arena' });
   mirror.setComponent(id, 'owner', { player: ME });
   mirror.setComponent(id, 'unitKind', { kind: 'hero', defId: DUMMY_UNIT.id });
+  if (withStats) mirror.setComponent(id, 'unitStats', { maxHp: 600, maxMana: 300, moveSpeed: speed(), attackRange: 1.5 });
   mirror.commit(sim.tick, null);
 
   const room = { sessionId: ME as string, clock: { serverNow: () => now }, input: () => input };
@@ -136,7 +146,12 @@ function harness() {
       if (intent) inbox.push({ player: ME, seq: consumed, intent });
     }
     sim.step(inbox);
-    toClient.push({ at: now + ONE_WAY_MS, ack: consumed, tick: sim.tick, x: pos().x, y: pos().y });
+    const snap: [string, number, number][] = [];
+    for (const [oid, oe] of others) {
+      const op = sim.world.get(oe, Position);
+      if (op) snap.push([oid, op.x, op.y]);
+    }
+    toClient.push({ at: now + ONE_WAY_MS, ack: consumed, tick: sim.tick, x: pos().x, y: pos().y, moveSpeed: speed(), dead: sim.world.get(unit, Dead)?.respawnAt ?? null, others: snap });
   };
 
   let nextFrame = FRAME_MS;
@@ -147,6 +162,10 @@ function harness() {
     while (toClient.length > 0 && toClient[0]!.at <= now) {
       const p = toClient.shift()!;
       mirror.setComponent(id, 'position', { x: quantize(p.x), y: quantize(p.y) });
+      if (withStats) mirror.setComponent(id, 'unitStats', { moveSpeed: Math.fround(p.moveSpeed) });
+      if (p.dead !== null) mirror.setComponent(id, 'dead', { respawnAt: p.dead });
+      else mirror.clearComponent(id, 'dead');
+      for (const [oid, ox, oy] of p.others) mirror.setComponent(oid, 'position', { x: quantize(ox), y: quantize(oy) });
       mirror.commit(p.tick, { serverNow: () => now, lastServerTime: () => now - ONE_WAY_MS, smoothedRtt: () => 2 * ONE_WAY_MS });
       input.ack(p.ack);
     }
@@ -177,7 +196,27 @@ function harness() {
     return { x: p.x, y: p.y };
   };
   const server = (): Vec2 => ({ x: pos().x, y: pos().y });
-  return { prediction, input, run, frames, pose, server, collapses: () => collapses, nudgeServer: (dx: number, dy: number) => ((pos().x += dx), (pos().y += dy)) };
+  /** A chaser in the sim, mirrored as an enemy unit. */
+  const spawnEnemy = (x: number, y: number): EntityId => {
+    const e = sim.spawnUnit(CHASER_UNIT.id, { at: { x, y }, zone: 'arena', team: 'enemies' });
+    const oid = String(e);
+    others.set(oid, e);
+    mirror.addEntity(oid);
+    const op = sim.world.getOrThrow(e, Position);
+    mirror.setComponent(oid, 'position', { x: quantize(op.x), y: quantize(op.y) });
+    mirror.setComponent(oid, 'collider', { radius: CHASER_UNIT.radius });
+    mirror.setComponent(oid, 'zone', { zone: 'arena' });
+    mirror.setComponent(oid, 'team', { team: 'enemies' });
+    mirror.setComponent(oid, 'unitKind', { kind: 'creep', defId: CHASER_UNIT.id });
+    return e;
+  };
+  /** Kills the own hero on the server (lethal true damage from `killer`). */
+  const kill = (killer: EntityId): void =>
+    sim.services.effects.enqueue(
+      { type: 'damage', damageType: 'true', amount: { base: 1e6 } },
+      createEffectContext(sim.world, sim.stats, killer, { kind: 'attack', id: 'test' }, 1, { target: unit }),
+    );
+  return { sim, unit, spawnEnemy, kill, prediction, input, run, frames, pose, server, collapses: () => collapses, nudgeServer: (dx: number, dy: number) => ((pos().x += dx), (pos().y += dy)) };
 }
 
 const dist = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
@@ -280,5 +319,97 @@ describe('Prediction (own hero, SimReconciler)', () => {
     h.run(3000);
     expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.1);
     expect(warn).not.toHaveBeenCalled(); // e.g. the SDK's read-before-pump frame-order check
+  });
+});
+
+describe('Prediction reads the synced moveSpeed', () => {
+  it('prediction moves at the synced speed', () => {
+    const h = harness();
+    h.sim.stats.addModifier(h.unit, { stat: 'moveSpeed', op: 'pctMul', value: 0.44, source: 'test' });
+    h.run(500); // the server recomputes (7.2) and the patches carry it
+    const start = h.pose();
+    h.prediction.sender.setStick(-1, 0);
+    h.frames(3); // one predicted step, long before any server correction (150 ms round trip)
+    expect(start.x - h.pose().x).toBeCloseTo(7.2 * 0.05, 3); // 0.36, not 5 × 0.05
+    h.run(1000);
+    h.prediction.sender.setStick(0, 0);
+    h.run(1000);
+    expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.1);
+  });
+
+  it('speed change mid-move converges without snap', () => {
+    const h = harness();
+    h.run(500);
+    h.prediction.sender.setStick(-1, 0);
+    h.run(300);
+    h.sim.stats.addModifier(h.unit, { stat: 'moveSpeed', op: 'pctMul', value: 0.44, source: 'test' });
+    let prev = h.pose();
+    let maxStep = 0;
+    h.run(1000, () => {
+      const p = h.pose();
+      maxStep = Math.max(maxStep, dist(p, prev));
+      prev = p;
+    });
+    expect(maxStep).toBeLessThan(0.5); // 7.2 u/s is 0.12 per frame; a correction blends in
+    h.prediction.sender.setStick(0, 0);
+    h.run(1000);
+    expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.05);
+  });
+
+  it('no unitStats → no local movement', () => {
+    const h = harness({ stats: false });
+    h.run(500);
+    const start = h.pose();
+    h.prediction.sender.setStick(-1, 0);
+    h.frames(3);
+    expect(dist(h.pose(), start)).toBeLessThan(1e-9);
+  });
+});
+
+describe('Prediction with combat (M4)', () => {
+  it('attackUnit converges with the server', () => {
+    const h = harness();
+    const enemy = h.spawnEnemy(9, 0);
+    h.run(300);
+    h.prediction.sender.attackUnit(enemy);
+    h.run(2500);
+    expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.15);
+  });
+
+  it('respawn snaps without a long blend', () => {
+    const h = harness();
+    const killer = h.spawnEnemy(-15, 0);
+    h.run(300);
+    h.kill(killer);
+    const deathPos = h.server();
+    h.run(5600); // 5 s respawn + the round trip
+    expect(dist(h.server(), deathPos)).toBeGreaterThan(0); // moved to a spawn spot
+    h.frames(3);
+    expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.05);
+  });
+});
+
+describe('Prediction review fixes (M4 final)', () => {
+  it('a hero killed mid-walk does not resume the old walk after respawn', () => {
+    const h = harness();
+    const killer = h.spawnEnemy(-15, 0);
+    h.run(300);
+    h.prediction.sender.click(-14, 0); // a long walk
+    h.run(400);
+    h.kill(killer);
+    h.run(5800); // dead 5 s, respawned, round trip settled
+    const settled = h.server();
+    h.run(600);
+    expect(dist(h.server(), settled)).toBeLessThan(1e-9); // the server hero is idle after respawn
+    expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.05);
+  });
+
+  it('attack-move engagement is predicted (holds while the server fights)', () => {
+    const h = harness();
+    h.spawnEnemy(9, 0);
+    h.run(300);
+    h.prediction.sender.attackMove(16, 0);
+    h.run(2500);
+    expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.15);
   });
 });

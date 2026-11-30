@@ -1,7 +1,8 @@
-import { defineComponent, type ComponentType, type EntityId } from '../../ecs';
+import { defineComponent, type EntityId } from '../../ecs';
 import type { ZoneId } from '../../data/maps/types';
 import type { Vec2 } from '../../math/vec2';
 import type { PlayerId } from '../intents/types';
+import type { Modifier } from '../stats/modifiers';
 import type { StatsData } from '../stats/stats';
 
 export type TeamId = 'heroes' | 'enemies';
@@ -45,6 +46,18 @@ export const PathState = defineComponent<{
   planY: number;
 }>('path');
 export const Stats = defineComponent<StatsData>('stats');
+/** Current hit points (float in the sim, rounded on the wire). Max comes from the maxHp stat. */
+export const Health = defineComponent<{ hp: number }>('health', { sync: { fields: { hp: 'u32' } } });
+/** Current mana; only units with maxMana > 0 have it. */
+export const Mana = defineComponent<{ mp: number }>('mana', { sync: { fields: { mp: 'u32' } } });
+/** Marked by DamageService at 0 hp; DeathSystem (phase death) turns it into death. `killer` gets the credit. */
+export const Dying = defineComponent<{ killer: EntityId | null }>('dying');
+/** A dead hero waiting to respawn (creeps are destroyed instead). Synced: clients hide the unit and show the countdown. */
+export const Dead = defineComponent<{ respawnAt: number }>('dead', { sync: { fields: { respawnAt: 'u32' } } });
+/** Active stat modifiers (items, statuses, scaling, debug). Written only through StatService. */
+export const Modifiers = defineComponent<{ list: Modifier[] }>('modifiers');
+/** Synced projection of the finals clients need (HUD bars, prediction). Written only by StatService.recompute. */
+export const UnitStats = defineComponent<{ maxHp: number; maxMana: number; moveSpeed: number; attackRange: number }>('unitStats', {
+  sync: { fields: { maxHp: 'u32', maxMana: 'u32', moveSpeed: 'f32', attackRange: 'f32' } },
+});
 
-/** Every component clients receive, in a stable order. Drives the server sync adapter. */
-export const SYNCED_COMPONENTS: readonly ComponentType<object>[] = [Position, Facing, Collider, Zone, Owner, UnitKind, Visual, Team];

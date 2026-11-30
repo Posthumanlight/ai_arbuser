@@ -49,3 +49,10 @@ describe('buildNetSchemas quantization', () => {
     expect(SYNCED_COMPONENTS.some((c) => c.name === 'team')).toBe(true);
   });
 });
+
+describe('buildNetSchemas stat components', () => {
+  it('has unitStats/health/mana/teamProgress children', () => {
+    const schemas = buildNetSchemas(SYNCED_COMPONENTS);
+    for (const name of ['unitStats', 'health', 'mana', 'teamProgress']) expect(schemas.components.has(name), name).toBe(true);
+  });
+});

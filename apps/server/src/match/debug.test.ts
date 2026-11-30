@@ -46,7 +46,8 @@ describe('debug tooling', () => {
     expect(room.vizSubscribers).toBe(0);
   });
 
-  it('spawn 100 chasers: no overlap, < 50 ms', async () => {
+  // Wall-clock budget: retried so a load spike from the parallel suite doesn't fail it; consistently slow spawning still does.
+  it('spawn 100 chasers: no overlap, < 50 ms', { retry: 2 }, async () => {
     const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);

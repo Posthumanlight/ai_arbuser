@@ -3,7 +3,6 @@ import type { Vec2 } from '../../../math/vec2';
 import type { System } from '../../context';
 import { Collider, Motion, PathState, Position, Stats, Zone } from '../../components/core';
 import { AVOIDANCE_TUNING } from '../../../data/movement';
-import { getStat } from '../../stats/stats';
 import {
   arriveSpeed,
   avoidance,
@@ -17,6 +16,7 @@ import {
   type MovementEnv,
 } from '../kernel';
 import { createWorldEnv } from '../kernel/worldEnv';
+import { isActive } from '../../combat/life';
 
 const NEIGHBOUR_CAPACITY = 64;
 const NO_POINTS: readonly Vec2[] = [];
@@ -32,8 +32,8 @@ export function createSteeringSystem(): System {
   const dir: Vec2 = { x: 0, y: 0 };
   let env: MovementEnv | null = null;
   let envWorld: World | null = null;
-  // Fastest base move speed among all unit defs: bounds how fast a neighbour can close in.
-  let maxSpeed = -1;
+  // Fastest live final moveSpeed (StatService): bounds how fast a neighbour can close in. Set per run.
+  let maxSpeed = 0;
 
   /** Velocity along unit direction (dx, dy) at `speed`, bent sideways around units ahead. */
   const setVelocity = (
@@ -63,19 +63,17 @@ export function createSteeringSystem(): System {
         env = createWorldEnv(world, ctx.services);
         envWorld = world;
       }
-      if (maxSpeed < 0) {
-        maxSpeed = 0;
-        for (const u of ctx.data.units()) maxSpeed = Math.max(maxSpeed, u.stats.moveSpeed ?? 0);
-      }
+      const stats = ctx.services.stats;
+      maxSpeed = stats.maxMoveSpeed();
       for (const e of world.query(Motion, Position, Stats).entities) {
         const m = world.getOrThrow(e, Motion);
-        const goal = m.goal;
+        const goal = isActive(world, e) ? m.goal : null;
         if (!goal) {
           m.vx = 0;
           m.vy = 0;
           continue;
         }
-        const speed = getStat(world.getOrThrow(e, Stats), 'moveSpeed');
+        const speed = stats.get(e, 'moveSpeed');
         const p = world.getOrThrow(e, Position);
         if (goal.kind === 'flow') {
           const zone = world.get(e, Zone)?.zone;

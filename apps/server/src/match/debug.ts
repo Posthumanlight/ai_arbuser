@@ -1,4 +1,4 @@
-import { CHASER_UNIT, DEBUG_MAX_CHASERS, PathState, UnitKind, type EntityId, type Simulation, type Vec2 } from '@arena/shared';
+import { CHASER_UNIT, DEBUG_MAX_CHASERS, Position, TRAINING_POST_UNIT, PathState, UnitKind, type EntityId, type Simulation, type Vec2 } from '@arena/shared';
 
 /** Payload of `debug:vizData`. Bounded: see the caps below. */
 export interface VizData {
@@ -35,9 +35,22 @@ export function spawnChasers(sim: Simulation, n: number): void {
   }
 }
 
+/** Offsets (east of the hero) of the posts `debug:spawnPosts` places. */
+const POST_OFFSETS = [4, 6];
+
+/** Two still, harmless targets in a row east of `hero` (deterministic e2e targets). */
+export function spawnPosts(sim: Simulation, hero: EntityId): EntityId[] {
+  const p = sim.world.get(hero, Position);
+  if (!p) return [];
+  return POST_OFFSETS.map((dx) => sim.spawnUnit(TRAINING_POST_UNIT.id, { at: { x: p.x + dx, y: p.y }, zone: VIZ_ZONE, team: 'enemies' }));
+}
+
 export function clearChasers(sim: Simulation): void {
   const doomed: EntityId[] = [];
-  for (const e of sim.world.query(UnitKind).entities) if (sim.world.getOrThrow(e, UnitKind).defId === CHASER_UNIT.id) doomed.push(e);
+  for (const e of sim.world.query(UnitKind).entities) {
+    const id = sim.world.getOrThrow(e, UnitKind).defId;
+    if (id === CHASER_UNIT.id || id === TRAINING_POST_UNIT.id) doomed.push(e);
+  }
   for (const e of doomed) sim.despawn(e);
 }
 

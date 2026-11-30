@@ -1,20 +1,33 @@
 import { Vector3, WebGLRenderer } from 'three';
 import { Callbacks, type RoomClock } from '@colyseus/sdk';
-import { ARENA_MAP, DEBUG_MSG, NavGrid, SYNCED_COMPONENTS, type Vec2 } from '@arena/shared';
+import { ABILITY_DEFS, ARENA_MAP, DEBUG_MSG, NavGrid, TICK_RATE, SYNCED_COMPONENTS, evaluateScalar, type AbilityDef, type HeroStatsData, type TeamId, type Vec2, type ZoneId } from '@arena/shared';
 import { DebugControls } from './debug/DebugControls';
 import { DebugOverlay } from './debug/DebugOverlay';
 import { DebugViz, type VizPayload } from './debug/DebugViz';
+import { StatControls } from './debug/StatControls';
+import { StatPanel } from './debug/StatPanel';
 import { TrafficMeter } from './debug/trafficMeter';
 import { attachMoveControls } from './input/moveControls';
+import { aimAssistDir } from './input/aimAssist';
+import { pickUnit } from './input/pickUnit';
+import { AbilityButton } from './hud/AbilityButton';
+import { cooldownFraction } from './hud/cooldown';
+import { RespawnBanner } from './hud/RespawnBanner';
+import { AimIndicator } from './render/AimIndicator';
+import { ProjectileInstances } from './render/ProjectileInstances';
+import { CastSender } from './net/CastSender';
+import { createMirrorTargetEnv } from './net/mirrorTargetEnv';
 import { bindMirror } from './net/bindMirror';
 import { createClientEnv } from './net/clientEnv';
 import { joinMatch } from './net/NetClient';
 import { Prediction } from './net/Prediction';
-import { StateMirror } from './net/StateMirror';
+import { isUnitEntity, StateMirror, type MirrorEntity } from './net/StateMirror';
 import { CameraRig } from './render/CameraRig';
 import { ClickMarker } from './render/ClickMarker';
 import { createScene } from './render/createScene';
 import { simToWorld } from './render/coords';
+import { barFill } from './render/barMath';
+import { ResourceBars } from './render/ResourceBars';
 import { UnitInstances, type UnitStyle } from './render/UnitInstances';
 
 const INTERP_DELAY_MS = 100;
@@ -31,6 +44,19 @@ declare global {
       entityCount(): number;
       connected(): boolean;
       drawCalls(): number;
+      /** Latest `debug:heroStats` for the own hero (dev stat panel data). */
+      heroStats(): HeroStatsData | null;
+      /** Own hero hp and synced max hp. */
+      ownHealth(): { hp: number; maxHp: number } | null;
+      /** Every mirrored unit: id, def, hp and latest server position. */
+      units(): { id: string; defId: string; team: string; hp: number; x: number; y: number }[];
+      /** Client pixel position of a sim point (for driving clicks in e2e), null if off-camera. */
+      screenPos(x: number, y: number): Vec2 | null;
+      ownDead(): boolean;
+      projectileCount(): number;
+      teamXp(): number;
+      /** Sends a debug message (server ignores it unless ARENA_DEBUG). */
+      send(type: string, message: unknown): void;
     };
   }
 }
@@ -55,6 +81,9 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
 
   const mirror = new StateMirror();
   const units = new UnitInstances(scene, UNIT_CAPACITY);
+  const bars = new ResourceBars(scene, UNIT_CAPACITY);
+  /** Mirror id of the match singleton (synced team progress); null until it arrives. */
+  let progressId: string | null = null;
   const pendingAdds: string[] = [];
   const styles = new Map<string, UnitStyle>();
   let sessionId = '';
@@ -64,18 +93,78 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   const nav = new NavGrid(ARENA_MAP);
   const traffic = new TrafficMeter();
   let movementMs = 0;
+  let heroStats: HeroStatsData | null = null;
   const viz = import.meta.env.DEV ? new DebugViz(scene) : null;
 
-  // Desktop right-click and the mobile joystick (no keyboard movement, no tap-to-move).
+  let castSender: CastSender | null = null;
+  /** Dev builds: sends a debug message once joined (the server ignores it without ARENA_DEBUG). */
+  let debugSend: ((type: string, message: unknown) => void) | null = null;
+  const targetEnv = createMirrorTargetEnv(mirror, ARENA_MAP);
+  const ownTeam = (): string => (mirror.ownEntity(sessionId)?.components.team as { team?: string } | undefined)?.team ?? 'heroes';
+  /** The own hero's Q ability def (from the synced cooldown view), for range and cost. */
+  const ownQ = (): AbilityDef | undefined => {
+    const id = (mirror.ownEntity(sessionId)?.components.abilityCooldowns as { qId?: string } | undefined)?.qId;
+    return ABILITY_DEFS.find((a) => a.id === id);
+  };
+  /** The rendered (predicted) own hero, for casting from where the player sees it. */
+  const ownHero = (): { self: number; team: TeamId; zone: ZoneId; x: number; y: number; facing: number } | null => {
+    const own = mirror.ownEntity(sessionId);
+    const p = prediction?.ownPose() ?? (own?.components.position as Vec2 | undefined);
+    if (!own || !p) return null;
+    return { self: own.eid, team: ownTeam() as TeamId, zone: ((own.components.zone as { zone?: ZoneId } | undefined)?.zone ?? 'arena') as ZoneId, x: p.x, y: p.y, facing: prediction?.ownFacing() ?? 0 };
+  };
+  const castQ = (dir: Vec2): void => {
+    const hero = ownHero();
+    const q = ownQ();
+    if (!hero || !q) return;
+    const range = evaluateScalar(q.range, 1, () => 0);
+    castSender?.cast('Q', hero.x + dir.x * range, hero.y + dir.y * range);
+  };
+
+  // Desktop: right-click move / attack, A + click attack-move, Q at the cursor. Mobile: joystick, tap-to-focus.
   attachMoveControls(
     renderer.domElement,
     () => rig.camera,
     {
       setStick: (dx, dy) => prediction?.sender.setStick(dx, dy),
       click: (x, y) => prediction?.sender.click(x, y),
+      attackUnit: (target) => prediction?.sender.attackUnit(target),
+      attackMove: (x, y) => prediction?.sender.attackMove(x, y),
     },
-    { onTarget: (at) => marker.show(simToWorld(at)) },
+    {
+      onTarget: (at) => marker.show(simToWorld(at)),
+      pick: (at) => {
+        const id = pickUnit(mirror, at, ownTeam());
+        return id === null ? null : Number(id);
+      },
+      cast: (slot, at) => castSender?.cast(slot, at.x, at.y),
+    },
   );
+
+  // Aim feedback while dragging the Q button: drawn each frame from the rendered hero.
+  const aim = new AimIndicator(scene);
+  let aimDir: Vec2 | null = null;
+  let aimCancel = false;
+  const aimHook = (dir: Vec2 | null, cancel: boolean): void => {
+    aimDir = dir;
+    aimCancel = cancel;
+  };
+
+  // Touch-first Q button: drag to aim, release to cast, back over the button to cancel, tap to quick-cast.
+  const assist: Vec2 = { x: 0, y: 0 };
+  const abilityButton = new AbilityButton(container, 'Q', {
+    onAim: (dir, cancel) => aimHook(dir, cancel),
+    onCast: (dir) => castQ(dir),
+    onQuickCast: () => {
+      const hero = ownHero();
+      const q = ownQ();
+      if (!hero || !q) return;
+      aimAssistDir(targetEnv, hero, evaluateScalar(q.range, 1, () => 0), assist);
+      castQ(assist);
+    },
+  });
+  const projectiles = new ProjectileInstances(scene, 32);
+  const respawnBanner = new RespawnBanner(container);
 
   if (import.meta.env.DEV) {
     window.__debug = {
@@ -83,13 +172,51 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
         const own = mirror.ownEntity(sessionId)?.components.position as Vec2 | undefined;
         return own ? { x: own.x, y: own.y } : null;
       },
-      entityCount: () => mirror.entities.size,
+      entityCount: () => mirror.unitCount(),
       predictedPosition: () => {
         const p = prediction?.ownPose();
         return p ? { x: p.x, y: p.y } : null;
       },
       connected: () => prediction !== null,
       drawCalls: () => renderer.info.render.calls,
+      heroStats: () => heroStats,
+      ownHealth: () => {
+        const c = mirror.ownEntity(sessionId)?.components;
+        const hp = (c?.health as { hp?: number } | undefined)?.hp;
+        const maxHp = (c?.unitStats as { maxHp?: number } | undefined)?.maxHp;
+        return hp !== undefined && maxHp !== undefined ? { hp, maxHp } : null;
+      },
+      units: () => {
+        const out: { id: string; defId: string; team: string; hp: number; x: number; y: number }[] = [];
+        for (const me of mirror.entities.values()) {
+          const c = me.components;
+          const p = c.position as Vec2 | undefined;
+          if (!c.unitKind || !p) continue;
+          out.push({
+            id: me.id,
+            defId: (c.unitKind as { defId?: string }).defId ?? '',
+            team: (c.team as { team?: string } | undefined)?.team ?? '',
+            hp: (c.health as { hp?: number } | undefined)?.hp ?? 0,
+            x: p.x,
+            y: p.y,
+          });
+        }
+        return out;
+      },
+      screenPos: (x, y) => {
+        const v = simToWorld({ x, y }).project(rig.camera);
+        if (v.z > 1) return null;
+        const r = renderer.domElement.getBoundingClientRect();
+        return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+      },
+      ownDead: () => mirror.ownEntity(sessionId)?.components.dead !== undefined,
+      projectileCount: () => {
+        let n = 0;
+        for (const me of mirror.entities.values()) if (me.components.projectileView) n++;
+        return n;
+      },
+      teamXp: () => ((progressId !== null ? mirror.entities.get(progressId)?.components.teamProgress : undefined) as { xp?: number } | undefined)?.xp ?? 0,
+      send: (type, message) => debugSend?.(type, message),
     };
   }
 
@@ -102,7 +229,10 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   mirror.onAdd = (id) => pendingAdds.push(id);
   mirror.onRemove = (id) => {
     units.remove(id);
+    bars.remove(id);
+    projectiles.remove(id);
     styles.delete(id);
+    if (id === progressId) progressId = null;
   };
   /** Runs once a patch is fully applied: registers new units and (re)styles them against our own team. */
   const afterPatch = (tick: number): void => {
@@ -111,10 +241,17 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     const ownEntity = mirror.ownEntity(sessionId);
     const ownTeam = (ownEntity?.components.team as { team?: string } | undefined)?.team;
     for (const id of pendingAdds) {
-      if (!mirror.entities.has(id)) continue;
+      const me = mirror.entities.get(id);
+      if (me?.components.teamProgress) progressId = id;
+      if (me?.components.projectileView) {
+        projectiles.add(id, (me.components.projectileView as { radius?: number }).radius ?? 0.3);
+        continue;
+      }
+      if (!me || !isUnitEntity(me)) continue; // the match singleton is not drawn
       const style = styleOf(id, ownTeam);
       styles.set(id, style);
       units.add(id, style);
+      bars.add(id, style, me.components.mana !== undefined);
     }
     pendingAdds.length = 0;
     if (ownTeam !== undefined) {
@@ -123,6 +260,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
         if (style !== prev) {
           styles.set(id, style);
           units.setStyle(id, style);
+          bars.setStyle(id, style);
         }
       }
     }
@@ -133,6 +271,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     sessionId = room.sessionId;
     clock = room.clock;
     prediction = new Prediction(room, mirror, env, nav);
+    castSender = new CastSender(room);
     const state = room.state as { tick?: number };
     bindMirror(Callbacks.get(room), mirror, SYNCED_COMPONENTS.map((c) => c.name));
     room.onStateChange(() => afterPatch(state.tick ?? mirror.tick));
@@ -145,13 +284,47 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
       traffic.attach(room);
       room.onMessage(DEBUG_MSG.stats, (d: { movementMs: number }) => (movementMs = d.movementMs));
       room.onMessage(DEBUG_MSG.vizData, (d: VizPayload) => viz.update(d));
-      new DebugControls(container, { send: (type, message) => room.send(type, message) }, (on) => viz.setVisible(on));
+      const sink = { send: (type: string, message: unknown) => room.send(type, message) };
+      debugSend = sink.send;
+      new DebugControls(container, sink, (on) => viz.setVisible(on));
+      new StatControls(container, sink);
+      const panel = new StatPanel(container);
+      room.onMessage(DEBUG_MSG.heroStats, (d: HeroStatsData) => {
+        heroStats = d;
+        panel.update(d);
+      });
     }
     if (room.state) afterPatch(state.tick ?? 0);
     status = `connected (${sessionId})`;
   } catch (err) {
     status = `connection failed: ${err instanceof Error ? err.message : String(err)}`;
   }
+
+  /** Bar fills from the mirrored health/mana and the synced maxima. */
+  const setBars = (id: string, me: MirrorEntity, x: number, y: number): void => {
+    const c = me.components;
+    const max = c.unitStats as { maxHp?: number; maxMana?: number } | undefined;
+    const hp = (c.health as { hp?: number } | undefined)?.hp;
+    const mp = (c.mana as { mp?: number } | undefined)?.mp;
+    bars.set(id, x, y, barFill(hp, max?.maxHp), barFill(mp, max?.maxMana));
+  };
+
+  /** Q button state (cooldown sweep, mana), the aim line and the respawn countdown, from the mirror. */
+  const updateHud = (): void => {
+    const own = mirror.ownEntity(sessionId);
+    const c = own?.components;
+    const q = ownQ();
+    const cd = c?.abilityCooldowns as { qReadyAt?: number; qStartedAt?: number } | undefined;
+    const level = ((progressId !== null ? mirror.entities.get(progressId)?.components.teamProgress : undefined) as { level?: number } | undefined)?.level ?? 1;
+    const mp = (c?.mana as { mp?: number } | undefined)?.mp ?? 0;
+    const cost = q?.cost ? evaluateScalar(q.cost, level, () => 0) : 0;
+    abilityButton.setState(cooldownFraction(cd?.qReadyAt ?? 0, cd?.qStartedAt ?? 0, mirror.tick), mp >= cost && c?.dead === undefined);
+    const hero = ownHero();
+    if (aimDir && hero && q) aim.show(hero.x, hero.y, aimDir.x, aimDir.y, evaluateScalar(q.range, level, () => 0), aimCancel);
+    else aim.hide();
+    const dead = c?.dead as { respawnAt?: number } | undefined;
+    respawnBanner.update(dead?.respawnAt !== undefined ? (dead.respawnAt - mirror.tick) / TICK_RATE : null);
+  };
 
   const tmp: Vec2 = { x: 0, y: 0 };
   const ownPos = new Vector3();
@@ -166,10 +339,21 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     const ownId = mirror.ownEntity(sessionId)?.id;
     const predictedId = prediction?.ownEntityId() ?? null;
     for (const [id, me] of mirror.entities) {
+      if (me.components.projectileView) {
+        if (me.interp.sample(renderAt, tmp)) projectiles.setPose(id, tmp.x, tmp.y);
+        continue;
+      }
+      if (me.components.dead) {
+        // Dead heroes stay in the world (they respawn): hidden, not removed.
+        units.hide(id);
+        bars.hide(id);
+        continue;
+      }
       if (id === predictedId && prediction) {
         const p = prediction.ownPose();
         if (p) {
           units.setPose(id, p.x, p.y, prediction.ownFacing());
+          setBars(id, me, p.x, p.y);
           ownPos.set(p.x, 0, p.y);
           continue;
         }
@@ -177,15 +361,32 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
       if (!me.interp.sample(renderAt, tmp)) continue;
       const facing = (me.components.facing as { angle?: number } | undefined)?.angle ?? 0;
       units.setPose(id, tmp.x, tmp.y, facing);
+      setBars(id, me, tmp.x, tmp.y);
       if (id === ownId) ownPos.set(tmp.x, 0, tmp.y);
     }
     units.commit();
+    bars.commit(rig.camera.quaternion);
+    projectiles.commit();
+    updateHud();
     if (ownId !== undefined) {
       rig.update(ownPos, dt, !snapped);
       snapped = true;
     }
     marker.update(dt);
-    overlay.update(dt, { tick: mirror.tick, entities: mirror.entities.size, status, drawCalls: renderer.info.render.calls, bytesPerSecond: traffic.bytesPerSecond(now), movementMs });
+    const progress = (progressId !== null ? mirror.entities.get(progressId)?.components.teamProgress : undefined) as
+      | { xp?: number; level?: number; xpToNext?: number }
+      | undefined;
+    overlay.update(dt, {
+      tick: mirror.tick,
+      entities: mirror.unitCount(),
+      status,
+      drawCalls: renderer.info.render.calls,
+      bytesPerSecond: traffic.bytesPerSecond(now),
+      movementMs,
+      level: progress?.level ?? 1,
+      xp: progress?.xp ?? 0,
+      xpToNext: progress?.xpToNext ?? 0,
+    });
     renderer.render(scene, rig.camera);
     requestAnimationFrame(frame);
   };

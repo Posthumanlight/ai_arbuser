@@ -3,6 +3,7 @@ import {
   ARENA_MAP,
   DUMMY_UNIT,
   DEBUG_MSG,
+  GAME_MSG,
   MOVE_INPUT_MAX_BACKLOG,
   TICK_RATE,
   sanitizeMoveInput,
@@ -16,7 +17,9 @@ import type { MatchStateLike } from '../sync/buildNetSchemas';
 import type { SyncAdapter } from '../sync/SyncAdapter';
 import { MovementTimer } from './movementTimer';
 import { createMatch } from './createMatch';
-import { buildVizData, clearChasers, isDebugEnabled, parseSpawnCount, spawnChasers } from './debug';
+import { buildVizData, clearChasers, isDebugEnabled, parseSpawnCount, spawnChasers, spawnPosts } from './debug';
+import { parseCast } from './castMessage';
+import { addDebugModifier, buildHeroStats, clearDebugModifiers, grantDebugLevel, hurtHero, parseModPreset } from './debugStats';
 import { InputAdapter } from './inputAdapter';
 import { MoveInput } from './moveInputSchema';
 
@@ -68,8 +71,20 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
     return this.viz.size;
   }
 
+  /** Casts received since the last tick; they join the next tick's inbox after the movement frames. */
+  private readonly pendingCasts: QueuedIntent[] = [];
+  private castSeq = 0;
+
   // Parsed by hand instead of Colyseus `validate()`, which disconnects the sender on failure.
   override messages = {
+    [GAME_MSG.cast]: (client: Client, raw: unknown) => {
+      const cast = parseCast(raw);
+      if (cast === null) {
+        this.droppedMessages++;
+        return;
+      }
+      this.pendingCasts.push({ player: client.sessionId as PlayerId, seq: this.castSeq++, intent: { type: 'cast', ...cast } });
+    },
     [DEBUG_MSG.spawnChasers]: (_client: Client, raw: unknown) => {
       if (!this.debug) return;
       const n = parseSpawnCount(raw);
@@ -81,6 +96,10 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
       spawnChasers(this.sim, n);
       this.lastDebugSpawnMs = performance.now() - t0;
     },
+    [DEBUG_MSG.spawnPosts]: (client: Client) => {
+      const hero = this.units.get(client.sessionId);
+      if (this.debug && hero !== undefined) spawnPosts(this.sim, hero);
+    },
     [DEBUG_MSG.clearChasers]: () => {
       if (this.debug) clearChasers(this.sim);
     },
@@ -89,6 +108,27 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
       const on = typeof raw === 'object' && raw !== null && (raw as { on?: unknown }).on === true;
       if (on) this.viz.add(client.sessionId);
       else this.viz.delete(client.sessionId);
+    },
+    [DEBUG_MSG.grantLevel]: () => {
+      if (this.debug) grantDebugLevel(this.sim);
+    },
+    [DEBUG_MSG.modifier]: (client: Client, raw: unknown) => {
+      if (!this.debug) return;
+      const preset = parseModPreset(raw);
+      const hero = this.units.get(client.sessionId);
+      if (preset === null || hero === undefined) {
+        this.droppedMessages++;
+        return;
+      }
+      addDebugModifier(this.sim, hero, preset);
+    },
+    [DEBUG_MSG.clearModifiers]: (client: Client) => {
+      const hero = this.units.get(client.sessionId);
+      if (this.debug && hero !== undefined) clearDebugModifiers(this.sim, hero);
+    },
+    [DEBUG_MSG.hurt]: (client: Client) => {
+      const hero = this.units.get(client.sessionId);
+      if (this.debug && hero !== undefined) hurtHero(this.sim, hero);
     },
   };
 
@@ -129,12 +169,19 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
 
   private tick(): void {
     const inbox = this.collectMoveInputs();
+    if (this.pendingCasts.length > 0) {
+      inbox.push(...this.pendingCasts);
+      this.pendingCasts.length = 0;
+    }
     const t0 = this.debug ? performance.now() : 0;
     const res = this.sim.step(inbox);
     if (this.debug) this.stepMsEma += (performance.now() - t0 - this.stepMsEma) * EMA_ALPHA;
     this.adapter.apply(res.tick);
     this.broadcastPatch();
-    if (this.debug && res.tick % STATS_INTERVAL_TICKS === 0) this.broadcast(DEBUG_MSG.stats, { movementMs: this.movementTimer.movementMs, stepMs: this.stepMsEma });
+    if (this.debug && res.tick % STATS_INTERVAL_TICKS === 0) {
+      this.broadcast(DEBUG_MSG.stats, { movementMs: this.movementTimer.movementMs, stepMs: this.stepMsEma });
+      this.sendHeroStats();
+    }
     if (this.debug && this.viz.size > 0 && res.tick % VIZ_INTERVAL_TICKS === 0) this.sendViz();
   }
 
@@ -162,6 +209,14 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
       if (intent) inbox.push({ player: sessionId as PlayerId, seq: channel.consumedCount, intent });
     }
     return inbox;
+  }
+
+  /** Each client gets only its own hero's numbers (dev stat panel). */
+  private sendHeroStats(): void {
+    for (const client of this.clients) {
+      const hero = this.units.get(client.sessionId);
+      if (hero !== undefined) client.send(DEBUG_MSG.heroStats, buildHeroStats(this.sim, hero));
+    }
   }
 
   private sendViz(): void {

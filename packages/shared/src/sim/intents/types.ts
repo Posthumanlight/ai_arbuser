@@ -1,4 +1,5 @@
 import type { EntityId } from '../../ecs';
+import type { AbilitySlot } from '../abilities/types';
 
 /** Player identity (Colyseus sessionId on the server). */
 export type PlayerId = string & { readonly __brand: 'PlayerId' };
@@ -7,7 +8,13 @@ export type PlayerId = string & { readonly __brand: 'PlayerId' };
 export type PlayerIntent =
   | { type: 'moveTo'; x: number; y: number }
   | { type: 'moveDir'; dx: number; dy: number }
-  | { type: 'stop' };
+  | { type: 'stop' }
+  /** Focus an enemy: walk into attack range and keep attacking it. */
+  | { type: 'attack'; target: EntityId }
+  /** Walk to a point, engaging enemies that come into attack range on the way. */
+  | { type: 'attackMove'; x: number; y: number }
+  /** Cast the ability in `slot` toward the point (x, y). */
+  | { type: 'cast'; slot: AbilitySlot; x: number; y: number };
 
 /**
  * One command format for every controller: players, AI, bots, replays (tick-pipeline.md#intents).

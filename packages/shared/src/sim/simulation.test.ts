@@ -54,7 +54,7 @@ describe('simulation', () => {
       buildRegistry({
         units: [
           { ...DUMMY_UNIT, id: 'bad.radius', radius: 0 },
-          { ...DUMMY_UNIT, id: 'bad.stat', stats: { moveSpeed: Number.NaN } },
+          { ...DUMMY_UNIT, id: 'bad.stat', stats: { base: { moveSpeed: Number.NaN } } },
         ],
         map: ARENA_MAP,
       }),

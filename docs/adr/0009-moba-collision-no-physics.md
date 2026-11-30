@@ -23,3 +23,6 @@ M1 shipped mass-weighted circle pushout, so heavier units shoved lighter ones. T
 - **+** Bodies can block other units (players and creeps can wall each other off). This is a deliberate MOBA trait.
 - **−** A unit standing in a narrow gap blocks it. The planned occupancy grid (movement.md layer 1) will route others around.
 - **−** Bigger units, such as bosses, need nav grids built for their radius (today the grid is built for `navClearance` = 0.5, and the registry rejects larger units).
+
+## Amended 2026-11-28
+Owner decision: full encirclement can trap a hero by design. Combat (killing the blockers) is the way out. Revisit if playtests show soft-locks.

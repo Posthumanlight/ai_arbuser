@@ -24,7 +24,7 @@ import {
 const NEIGHBOUR_CAPACITY = 64;
 const NO_POINTS: readonly Vec2[] = [];
 
-export type HeroGoal = 'none' | 'dir' | 'point';
+export type HeroGoal = 'none' | 'dir' | 'point' | 'attack';
 
 /**
  * Input-derived movement state of the predicted hero: what the server keeps in its InputAdapter,
@@ -39,6 +39,10 @@ export interface HeroControl extends MoveFrameTrack, ProgressTrack {
   /** Planned waypoints (immutable once planned; a new click plans a new array). */
   path: readonly Vec2[];
   pathIndex: number;
+  /** `attack` goal: the focused unit (followed at its live mirrored position, like the server). */
+  attackTarget: number;
+  /** The point goal is an attack-move: hold while an enemy is within attack range (the server stops to fight). */
+  attackMoving: boolean;
 }
 
 /** The predicted own hero (the SimReconciler world): pose + control + the unit's static facts. */
@@ -51,14 +55,18 @@ export interface PredictedHero extends HeroControl {
   zone: ZoneId;
   radius: number;
   speed: number;
+  /** Synced attack range (attack commands stop when the target is this close, surface to surface). */
+  attackRange: number;
+  /** The server says this hero is dead: frames are read (to stay in step) but nothing moves. */
+  dead: boolean;
 }
 
 export function createHeroControl(): HeroControl {
-  return { stickHeld: false, lastClickSeq: 0, lastDist: Infinity, stuckTicks: 0, goal: 'none', dirX: 0, dirY: 0, goalX: 0, goalY: 0, path: NO_POINTS, pathIndex: 0 };
+  return { stickHeld: false, lastClickSeq: 0, lastDist: Infinity, stuckTicks: 0, goal: 'none', dirX: 0, dirY: 0, goalX: 0, goalY: 0, path: NO_POINTS, pathIndex: 0, attackTarget: -1, attackMoving: false };
 }
 
 export function createPredictedHero(): PredictedHero {
-  return { ...createHeroControl(), x: 0, y: 0, facing: 0, self: -1, zone: 'arena', radius: 0, speed: 0 };
+  return { ...createHeroControl(), x: 0, y: 0, facing: 0, self: -1, zone: 'arena', radius: 0, speed: 0, attackRange: 0, dead: false };
 }
 
 export function copyHeroControl(from: HeroControl, to: HeroControl): void {
@@ -73,7 +81,12 @@ export function copyHeroControl(from: HeroControl, to: HeroControl): void {
   to.goalY = from.goalY;
   to.path = from.path;
   to.pathIndex = from.pathIndex;
+  to.attackTarget = from.attackTarget;
+  to.attackMoving = from.attackMoving;
 }
+
+/** Where a mirrored unit is (latest server position) and its body radius; false when unknown. */
+export type UnitLookup = (id: number, out: { x: number; y: number; r: number }) => boolean;
 
 /** The part of the SDK's StepContext the step needs: freeze a value on the live step, replay it verbatim. */
 export interface StepMemo {
@@ -96,15 +109,35 @@ export class HeroStepper {
   /** Bound once: plans for the hero currently being stepped (no closure per step). */
   private planning: PredictedHero | null = null;
   private readonly plan = (): readonly Vec2[] | null => this.planPath(this.planning!);
+  private readonly target = { x: 0, y: 0, r: 0 };
 
   constructor(
     private readonly env: MovementEnv,
     private readonly nav: NavGrid,
-    /** Fastest unit speed in the game: bounds how fast a neighbour can close in (avoidance reach). */
-    private readonly maxNeighbourSpeed: number,
+    /** Fastest unit speed right now: bounds how fast a neighbour can close in (avoidance reach). */
+    private maxNeighbourSpeed: number,
+    /** Mirrored unit positions, for predicting attack commands. */
+    private readonly lookup: UnitLookup = () => false,
+    /** Whether an active enemy is within the hero's attack range (attack-move holds to fight). */
+    private readonly enemyInRange: (h: PredictedHero) => boolean = () => false,
   ) {}
 
+  /** The fastest synced moveSpeed among mirrored units (the server uses its live max the same way). */
+  setMaxNeighbourSpeed(v: number): void {
+    this.maxNeighbourSpeed = v;
+  }
+
   step(h: PredictedHero, frame: MoveInputLike, dt: number, ctx: StepMemo): void {
+    if (h.dead) {
+      // The server drops a dead hero's commands and cleared its goal (DeathSystem): read frames to stay in
+      // step (clickSeq), but keep no goal, so nothing resumes after respawn.
+      readMoveFrame(frame, h);
+      h.goal = 'none';
+      h.attackTarget = -1;
+      h.attackMoving = false;
+      h.path = NO_POINTS;
+      return;
+    }
     this.applyFrame(h, frame, ctx);
     let dx = 0;
     let dy = 0;
@@ -113,10 +146,29 @@ export class HeroStepper {
       dx = h.dirX;
       dy = h.dirY;
       speed = h.speed;
+    } else if (h.goal === 'attack') {
+      // Follow the target's live position; hold still (keeping the focus) while in attack range.
+      if (!this.lookup(h.attackTarget, this.target)) h.goal = 'none';
+      else {
+        const tx = this.target.x - h.x;
+        const ty = this.target.y - h.y;
+        const d = Math.hypot(tx, ty);
+        const gap = d - (h.attackRange + h.radius + this.target.r);
+        if (gap > 0 && d > 0) {
+          dx = tx / d;
+          dy = ty / d;
+          speed = Math.min(h.speed, gap / dt);
+        }
+      }
+    } else if (h.goal === 'point' && h.attackMoving && this.enemyInRange(h)) {
+      // Attack-move engaged: the server stops to fight (and walks on once the target is gone).
     } else if (h.goal === 'point') {
       const v = steerToPoint(h.path, h.pathIndex, h.x, h.y, h.goalX, h.goalY, h.speed, dt, h, this.heading);
       h.pathIndex = this.heading.index;
-      if (v < 0) h.goal = 'none';
+      if (v < 0) {
+        h.goal = 'none';
+        h.attackMoving = false;
+      }
       else {
         dx = this.heading.dx;
         dy = this.heading.dy;
@@ -138,9 +190,23 @@ export class HeroStepper {
   private applyFrame(h: PredictedHero, frame: MoveInputLike, ctx: StepMemo): void {
     const action = readMoveFrame(frame, h);
     if (action === 'none') return;
+    if (h.dead) {
+      h.goal = 'none'; // the server drops a dead hero's commands
+      return;
+    }
     h.lastDist = Infinity;
     h.stuckTicks = 0;
-    if (action === 'moveTo' && !moveTarget(frame.tx, frame.ty, h.radius, this.env.zoneShape(h.zone), this.goal)) return; // ignored, as on the server
+    h.attackTarget = -1;
+    h.attackMoving = action === 'attackMove';
+    if (action === 'attackUnit') {
+      // Walks straight at the focused unit (the server paths around pillars; reconciliation smooths the rest).
+      h.path = NO_POINTS;
+      h.pathIndex = 0;
+      h.goal = 'attack';
+      h.attackTarget = frame.target;
+      return;
+    }
+    if ((action === 'moveTo' || action === 'attackMove') && !moveTarget(frame.tx, frame.ty, h.radius, this.env.zoneShape(h.zone), this.goal)) return; // ignored, as on the server
     h.path = NO_POINTS;
     h.pathIndex = 0;
     if (action === 'stop') {

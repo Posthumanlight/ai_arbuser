@@ -10,10 +10,12 @@ Turn kills, round clears and duel results into **team XP** and **individual gold
 
 | Component | Data | Synced |
 |---|---|---|
-| `TeamProgress` (on the singleton `Match` entity) | `xp`, `level`, `xpToNext` | yes (`MatchInfo`) |
+| `TeamProgress` (on the singleton match entity, created first by `createSimulation`) | `xp`, `level`, `xpToNext` | yes (`u32` ×3, through the generic sync adapter; the entity has no `position`, so clients don't treat it as a unit) |
 | `Wallet` (heroes) | `gold` | yes |
 | `Bounty` (enemies) | `gold`, `xp` (from def × scaling) | no |
 | `Dead` (heroes) | marker; dead until the next Prep | yes (HUD, spectate) |
+
+> **Status (M3):** `TeamProgress`, `ProgressService.grantTeamXp` (multi-level-up, `teamLevelUp`, heroes marked dirty) and the `xpToNext` curve are built. XP sources (kills, round clears) arrive with combat and the match director; until then the dev-only `debug:grantLevel` grants exactly one level.
 
 There is **no per-hero `Level` component**. Every system that needs a level reads `TeamProgress.level` through `LevelSource` (ISP):
 ```ts

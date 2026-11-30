@@ -25,6 +25,8 @@ flowchart LR
 | 10 | `director` | `MatchDirectorSystem`, `SpawnerSystem`, `DuelSystem` | Match state machine (Prep revives, wipe → defeat), spawning, duel orchestration ([match-director](systems/match-director.md)) |
 | 11 | `score` | `ScoreSystem` | Turns this tick's events into score ([match-director](systems/match-director.md#score)) |
 
+**As built (M4):** intents → `IntentIngestSystem`; ai → `ChaserBrainSystem`; casting → `CastSystem`; movement → spatial index, occupancy, flow field, engagement slots, path, steering, integrate, spatial index; combat → `AutoAttackSystem`, `ProjectileSystem`; effects → `EffectResolveSystem`; stats → `StatRecomputeSystem`, `RegenSystem`; death → `DeathSystem`; director → `RespawnSystem` (demo rule). `CcFlagsSystem`, `ShopSystem`, `StatusTickSystem`, areas, rewards beyond bounty XP and the match director are *planned*.
+
 **Why this order:**
 - Decisions (1–2) come before actions (3–5).
 - Every action *enqueues* effects, and those resolve together in one place (7), so the order of mutations is centralised.

@@ -64,7 +64,7 @@ docs/adr/           Decision records — the *why*
 
 *Planned:* `npm run loadtest`.
 
-**Debug tooling:** `npm run dev` loads `apps/server/dev.env` (`ARENA_DEBUG=1`), which enables the `debug:*` messages (spawn/clear chasers, path/flow viz, stats). The client shows them in dev builds only: keys C/X/G, on-screen buttons, `?chasers=N`. A server started without that env ignores them, which also applies to a server reused by `npm run e2e` (the crowd test needs debug mode).
+**Debug tooling:** `npm run dev` loads `apps/server/dev.env` (`ARENA_DEBUG=1`), which enables the `debug:*` messages (spawn/clear chasers, path/flow viz, stats). The client shows them in dev builds only: keys C/X/G, on-screen buttons, `?chasers=N`; stat play: keys L (level up), H/M/K (haste/surge/slow stack), N (clear), U (hurt), the S touch drawer, and a stat panel. Combat (M4): right-click an enemy to attack, A + left-click attack-move, Q skillshot at the cursor; mobile: tap an enemy, drag/tap the Q button. `debug:spawnPosts` places two training posts for deterministic tests. A server started without that env ignores them, which also applies to a server reused by `npm run e2e` (the crowd test needs debug mode).
 
 ## Architecture rules
 ### Simulation & netcode

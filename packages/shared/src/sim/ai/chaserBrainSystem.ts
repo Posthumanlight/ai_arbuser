@@ -1,8 +1,10 @@
 import type { EntityId, World } from '../../ecs';
 import type { SimContext, System } from '../context';
-import { Motion, Position, UnitKind, Zone } from '../components/core';
+import { Collider, Motion, Position, UnitKind, Zone } from '../components/core';
+import { AttackState } from '../combat/autoAttack';
 import type { Intent } from '../intents/types';
 import { Brain, nextThinkTick } from './components';
+import { isActive } from '../combat/life';
 
 const distTo = (world: World, p: { x: number; y: number }, other: EntityId): number => {
   const op = world.getOrThrow(other, Position);
@@ -19,7 +21,7 @@ const SEEK: Intent = { type: 'seek' };
 export function createChaserBrainSystem(): System {
   const validTarget = (world: World, e: EntityId, target: EntityId | null): boolean =>
     target !== null &&
-    world.alive(target) &&
+    isActive(world, target) &&
     world.get(target, UnitKind)?.kind === 'hero' &&
     world.get(target, Zone)?.zone === world.get(e, Zone)?.zone;
 
@@ -29,7 +31,7 @@ export function createChaserBrainSystem(): System {
     let best: EntityId | null = null;
     let bestD = maxDist;
     for (const h of world.query(UnitKind, Position, Zone).entities) {
-      if (world.getOrThrow(h, UnitKind).kind !== 'hero' || world.getOrThrow(h, Zone).zone !== zone) continue;
+      if (world.getOrThrow(h, UnitKind).kind !== 'hero' || world.getOrThrow(h, Zone).zone !== zone || !isActive(world, h)) continue;
       const hp = world.getOrThrow(h, Position);
       const d = Math.hypot(hp.x - p.x, hp.y - p.y);
       if (d < bestD || (d === bestD && best !== null && h < best)) {
@@ -57,6 +59,14 @@ export function createChaserBrainSystem(): System {
     if (target !== brain.target) {
       brain.target = target;
       brain.targetSince = ctx.tick;
+    }
+
+    // Order the attack once the target is within attack range (surface to surface); movement stays the brain's.
+    const attack = world.get(e, AttackState);
+    if (target !== null && attack && attack.target !== target) {
+      const tp = world.getOrThrow(target, Position);
+      const surface = Math.hypot(tp.x - p.x, tp.y - p.y) - world.getOrThrow(e, Collider).radius - world.getOrThrow(target, Collider).radius;
+      if (surface <= ctx.services.stats.get(e, 'attackRange')) ctx.services.ai.push(e, { type: 'attack', target });
     }
 
     const goal = world.getOrThrow(e, Motion).goal;

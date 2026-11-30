@@ -15,6 +15,14 @@ export interface NetEntityLike {
   unitKind?: { kind: string; defId: string } & Record<string, unknown>;
   visual?: { visualId: string } & Record<string, unknown>;
   team?: { team: string } & Record<string, unknown>;
+  unitStats?: { maxHp: number; maxMana: number; moveSpeed: number; attackRange: number } & Record<string, unknown>;
+  dead?: { respawnAt: number } & Record<string, unknown>;
+  abilityCooldowns?: { qId: string; qReadyAt: number; qStartedAt: number } & Record<string, unknown>;
+  projectileView?: { radius: number } & Record<string, unknown>;
+  health?: { hp: number } & Record<string, unknown>;
+  mana?: { mp: number } & Record<string, unknown>;
+  /** Only on the match singleton (no position). */
+  teamProgress?: { xp: number; level: number; xpToNext: number } & Record<string, unknown>;
 }
 
 export interface MatchStateLike {

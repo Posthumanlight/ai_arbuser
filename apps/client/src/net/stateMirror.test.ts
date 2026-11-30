@@ -2,7 +2,7 @@ import { Decoder, Encoder, Callbacks, schema, t } from '@colyseus/schema';
 import { RoomClockImpl } from '@colyseus/sdk/RoomClock';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bindMirror } from './bindMirror';
-import { StateMirror } from './StateMirror';
+import { isUnitEntity, StateMirror } from './StateMirror';
 
 const NAMES = ['position', 'facing', 'owner', 'unitKind'];
 
@@ -226,5 +226,23 @@ describe('StateMirror', () => {
     sync(encoder.encode());
     expect(removed).toEqual(['7']);
     expect(mirror.entities.size).toBe(0);
+  });
+});
+
+describe('StateMirror unit filter', () => {
+  it('unitCount ignores projectiles and the match singleton (a unit has a unitKind)', () => {
+    const m = new StateMirror();
+    m.addEntity('0');
+    m.setComponent('0', 'teamProgress', { xp: 0, level: 1, xpToNext: 160 });
+    expect(m.unitCount()).toBe(0);
+    expect(isUnitEntity(m.entities.get('0')!)).toBe(false);
+    put(m, '1', 0, 0, 'p1');
+    m.setComponent('1', 'unitKind', { kind: 'hero', defId: 'unit.dummy' });
+    m.addEntity('2');
+    m.setComponent('2', 'position', { x: 3, y: 0 });
+    m.setComponent('2', 'projectileView', { radius: 0.3 });
+    expect(m.unitCount()).toBe(1);
+    expect(isUnitEntity(m.entities.get('1')!)).toBe(true);
+    expect(isUnitEntity(m.entities.get('2')!)).toBe(false);
   });
 });

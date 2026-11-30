@@ -34,8 +34,9 @@ flowchart TB
 | `moveControls` | Wires the active `InputSource`s (`Joystick` on touch, `MouseKeyboardInput` right-click on desktop) to the sender. (Aim indicators via the shared `validateCastTarget`/`selectTargets` are *planned* with abilities.) |
 | `MoveInputSender` | Builds one `MoveInput` per tick from stick and click state and sends it on the input channel. |
 | `Prediction` | Own-hero movement prediction with `SimReconciler` and the shared kernel ([networking](networking.md#prediction-and-reconciliation)). |
-| `UnitInstances` | Renders all units with 4 `InstancedMesh`es and a per-instance ring colour (own blue, ally grey, enemy red). |
-| View systems | One per concern (*planned*): `UnitViewSystem` (figurines), `HealthBarSystem`, `TelegraphSystem`, `ProjectileViewSystem`, `AreaViewSystem`, `DamageNumberSystem`. They run every frame. |
+| `UnitInstances` | Renders all units with 4 `InstancedMesh`es and a per-instance ring colour (own blue, ally grey, enemy red). Only mirror entities with a `position` are units (`isUnitEntity`); the match singleton (team progress) is not drawn. |
+| `ResourceBars` | HP and mana bars over every unit: 4 `InstancedMesh`es (hp bg/fill, mana bg/fill), camera-facing, left-anchored fills tinted by own/ally/enemy colour. Fills come from mirrored `health`/`mana` over the synced `unitStats` maxima (`barFill`). Placeholder for the planned `HealthBarSystem`. |
+| View systems | One per concern (*planned*): `FigurineViewSystem` (figurines, replaces the grey-box `UnitInstances` path for heroes/bosses), `HealthBarSystem`, `TelegraphSystem`, `ProjectileViewSystem`, `AreaViewSystem`, `DamageNumberSystem`. They run every frame. |
 | `AnimationController` | Maps entity state and events to animation presets ([rendering-animation](systems/rendering-animation.md)). |
 | HUD | Preact components plus a `@preact/signals` store, fed from the mirror at ≤10 Hz. Never reads the Three.js scene. |
 
@@ -53,6 +54,7 @@ interface ViewFactory {            // planned (figurines); registry keyed by vis
   create(visualId: VisualId): UnitView;            // procedural or GLB-backed, same interface
 }
 
+// Planned (figurines): today `UnitInstances` renders units as instanced meshes and has no per-unit view objects.
 interface UnitView {
   readonly root: THREE.Object3D;
   readonly parts: FigurineParts;   // named rigid parts, see rendering-animation.md
@@ -100,4 +102,6 @@ requestAnimationFrame:
 - Unit tests: `StateMirror` mapping, joystick math, `MoveInputSender`, `Prediction`, interpolation, `UnitInstances`, overlay formatting.
 - Playwright (`e2e/`): desktop right-click moves and WASD doesn't; mobile joystick drag moves and a tap doesn't; `?chasers=100` stays within 150 draw calls ([testing](testing.md)). The crowd test needs a server with `ARENA_DEBUG=1`.
 
-**Debug (dev builds):** keys C/X/G (spawn / clear chasers, toggle path/flow viz) with matching 44 px buttons, `?chasers=N`, an overlay with draw calls, KB/s and movement ms, and `window.__debug` (`ownPosition`, `predictedPosition`, `entityCount`, `connected`, `drawCalls`).
+**Debug (dev builds):** keys C/X/G (spawn / clear chasers, toggle path/flow viz) with matching 44 px buttons, `?chasers=N`, an overlay with draw calls, KB/s, movement ms and the team level, and `window.__debug` (`ownPosition`, `predictedPosition`, `entityCount` (units only), `connected`, `drawCalls`, `heroStats`, `ownHealth`).
+**Combat input and feedback (M4):** `attachMoveControls` adds right-click on an enemy → `attackUnit` (picked by `pickUnit` from the mirror), A + left-click → `attackMove`, Q → cast toward the cursor, and `TapInput` (a short, still touch anywhere → focus the enemy under it; never moves). `AbilityButton` (plain DOM until the Preact HUD) runs the drag/cancel/tap gesture (`abilityAim`); quick-cast aims with `aimAssistDir`, which uses the shared `selectTargets` over `createMirrorTargetEnv`. Attack commands go through `MoveInputSender` (input channel), casts through `CastSender` (message). Rendering: `ProjectileInstances` (1 draw call), `AimIndicator`, dead units hidden (`hide`), `RespawnBanner`, cooldown sweep and mana grey-out on the button (`cooldownFraction`). Prediction follows a focus target at its live mirrored position and holds in range; a dead own hero doesn't move. Debug hooks: `units`, `screenPos`, `ownDead`, `projectileCount`, `teamXp`, `send`.
+**Debug stat play (M3):** keys L (team level +1), H (haste stack), M (surge stack), K (slow stack), N (clear), U (hurt to 30%); an **S** button opens a touch drawer with the same six actions (44 px). `StatPanel` shows the own hero's `debug:heroStats` (finals, the moveSpeed formula with its parts, modifiers). None of these keys moves the unit.

@@ -1,11 +1,11 @@
 import { DEBUG_MAX_CHASERS, DEBUG_MSG } from '@arena/shared';
+import { debugButton } from './debugButton';
 
 export interface DebugSink {
   send(type: string, message: unknown): void;
 }
 
 const SPAWN_BATCH = 20;
-const MIN_TOUCH_PX = 44;
 
 /**
  * Dev-only controls: keys C (spawn chasers) / X (clear) / G (toggle viz), three matching on-screen
@@ -60,23 +60,7 @@ export class DebugControls {
   };
 
   private button(label: string, title: string, onClick: () => void): HTMLButtonElement {
-    const b = document.createElement('button');
-    b.textContent = label;
-    b.title = title;
-    b.setAttribute('aria-label', title);
-    Object.assign(b.style, {
-      minWidth: `${MIN_TOUCH_PX}px`,
-      minHeight: `${MIN_TOUCH_PX}px`,
-      font: '600 16px ui-monospace, Menlo, Consolas, monospace',
-      color: '#fff',
-      background: 'rgba(0,0,0,0.55)',
-      border: '1px solid rgba(255,255,255,0.35)',
-      borderRadius: '8px',
-      touchAction: 'manipulation',
-    });
-    b.addEventListener('click', onClick);
-    this.root.appendChild(b);
-    return b;
+    return this.root.appendChild(debugButton(label, title, onClick));
   }
 
   dispose(): void {

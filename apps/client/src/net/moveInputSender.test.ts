@@ -13,7 +13,7 @@ function harness() {
 describe('MoveInputSender', () => {
   it('zeroes the reflected input on construction', () => {
     const { data } = harness();
-    expect(data).toEqual({ dx: 0, dy: 0, tx: 0, ty: 0, clickSeq: 0 });
+    expect(data).toEqual({ dx: 0, dy: 0, tx: 0, ty: 0, clickSeq: 0, cmd: 0, target: 0 });
   });
 
   it('a click is staged as tx/ty with one clickSeq bump on the next step', () => {
@@ -23,8 +23,8 @@ describe('MoveInputSender', () => {
     sender.sendStep();
     sender.sendStep();
     expect(sent).toEqual([
-      { dx: 0, dy: 0, tx: 3, ty: -4, clickSeq: 1 },
-      { dx: 0, dy: 0, tx: 3, ty: -4, clickSeq: 1 },
+      { dx: 0, dy: 0, tx: 3, ty: -4, clickSeq: 1, cmd: 0, target: 0 },
+      { dx: 0, dy: 0, tx: 3, ty: -4, clickSeq: 1, cmd: 0, target: 0 },
     ]);
   });
 
@@ -33,7 +33,7 @@ describe('MoveInputSender', () => {
     sender.click(1, 1);
     sender.click(2, 2);
     sender.sendStep();
-    expect(sent).toEqual([{ dx: 0, dy: 0, tx: 2, ty: 2, clickSeq: 1 }]);
+    expect(sent).toEqual([{ dx: 0, dy: 0, tx: 2, ty: 2, clickSeq: 1, cmd: 0, target: 0 }]);
   });
 
   it('clickSeq wraps at uint16', () => {
@@ -82,5 +82,22 @@ describe('MoveInputSender', () => {
     sender.dispose();
     expect(sender.sendStep()).toBe(0);
     expect(sent).toHaveLength(0);
+  });
+});
+
+describe('MoveInputSender attack commands (M4)', () => {
+  it('attackUnit and attackMove ride the click channel with their cmd', () => {
+    const data = {} as MoveInputLike;
+    const sent: MoveInputLike[] = [];
+    const s = new MoveInputSender({ data, send: () => (sent.push({ ...data }), sent.length) });
+    s.attackUnit(42);
+    s.sendStep();
+    s.attackMove(5, -1);
+    s.sendStep();
+    expect(sent.map((f) => [f.cmd, f.target, f.clickSeq])).toEqual([
+      [2, 42, 1],
+      [1, 0, 2],
+    ]);
+    expect([sent[1]!.tx, sent[1]!.ty]).toEqual([5, -1]);
   });
 });

@@ -1,5 +1,6 @@
 import type { UnitKindId } from '../../sim/components/core';
-import type { StatKey } from '../../sim/stats/stats';
+import type { AbilitySlot } from '../../sim/abilities/types';
+import type { StatBlock } from '../../sim/stats/stats';
 
 export interface BrainDef {
   readonly kind: 'chaser';
@@ -21,8 +22,15 @@ export interface UnitDef {
   readonly id: string;
   readonly kind: UnitKindId;
   readonly radius: number;
-  readonly stats: Partial<Record<StatKey, number>>;
+  /** Base values, plus per-team-level growth (heroes only; ADR 0003/0008). Missing stats are 0. */
+  readonly stats: { readonly base: StatBlock; readonly growth?: StatBlock };
   readonly visual: string;
   /** AI-controlled units only. */
   readonly brain?: BrainDef;
+  /** Auto-attack; melee only in M4 (ranged will reuse spawnProjectile). `windupFrac` of the period before the hit. */
+  readonly attack?: { readonly kind: 'melee'; readonly windupFrac: number };
+  /** Ability ids per slot (heroes). */
+  readonly abilities?: Partial<Record<AbilitySlot, string>>;
+  /** Rewards for killing this unit (team XP). */
+  readonly bounty?: { readonly xp: number };
 }

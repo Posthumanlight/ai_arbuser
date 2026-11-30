@@ -1,0 +1,76 @@
+import type { EntityId, World } from '../../ecs';
+import { EFFECT_BUDGET_PER_TICK, EFFECT_DEPTH_LIMIT } from '../../data/combat';
+import { Position } from '../components/core';
+import type { SimContext, System } from '../context';
+import { isActive } from '../combat/life';
+import { selectTargets } from '../targeting/selectTargets';
+import { spawnProjectile } from '../combat/projectile';
+import type { EffectContext } from './context';
+import { EFFECT_HANDLERS, scalarIn, toQuery, type EffectApi } from './handlers';
+import type { EffectDef } from './types';
+
+/**
+ * Phase `effects`: drains the EffectQueue FIFO and dispatches each request to its handler. Guards: a
+ * request deeper than EFFECT_DEPTH_LIMIT is skipped; past EFFECT_BUDGET_PER_TICK the rest is dropped.
+ */
+export function createEffectResolveSystem(): System {
+  let api: EffectApi | null = null;
+  let apiWorld: World | null = null;
+  let current: SimContext | null = null;
+
+  const build = (world: World): EffectApi => ({
+    damage(ctx, target, def) {
+      const c = current!;
+      return c.services.damage.apply(ctx.source, ctx.sourceStats, target, scalarIn(ctx, def.amount), def.damageType, def.isAttack ?? false, c.rng);
+    },
+    select(ctx, selector, out) {
+      out.length = 0;
+      if (selector.kind === 'self') {
+        if (isActive(world, ctx.source)) out.push(ctx.source);
+        return out.length;
+      }
+      if (selector.kind === 'target') {
+        if (ctx.target !== undefined && isActive(world, ctx.target)) out.push(ctx.target);
+        return out.length;
+      }
+      const q = toQuery(ctx, selector, (which) => {
+        if (which === 'point') return ctx.point;
+        const e: EntityId | undefined = which === 'source' ? ctx.source : ctx.target;
+        return e === undefined ? undefined : world.get(e, Position);
+      });
+      return q ? selectTargets(current!.services.targets, q, out) : 0;
+    },
+    spawnProjectile(ctx, def) {
+      spawnProjectile(world, ctx, def);
+    },
+    enqueue(def: EffectDef, ctx: EffectContext) {
+      current!.services.effects.enqueue(def, ctx);
+    },
+  });
+
+  return {
+    name: 'EffectResolveSystem',
+    phase: 'effects',
+    run(world, ctx) {
+      if (apiWorld !== world || !api) {
+        api = build(world);
+        apiWorld = world;
+      }
+      current = ctx;
+      const queue = ctx.services.effects;
+      let resolved = 0;
+      for (let r = queue.shift(); r !== undefined; r = queue.shift()) {
+        if (r.ctx.depth > EFFECT_DEPTH_LIMIT) {
+          queue.depthSkipped++;
+          continue;
+        }
+        const handler = EFFECT_HANDLERS[r.effect.type] as (def: EffectDef, c: EffectContext, a: EffectApi) => void;
+        handler(r.effect, r.ctx, api);
+        if (++resolved >= EFFECT_BUDGET_PER_TICK) break;
+      }
+      queue.resolved = resolved;
+      queue.clear(true);
+      current = null;
+    },
+  };
+}

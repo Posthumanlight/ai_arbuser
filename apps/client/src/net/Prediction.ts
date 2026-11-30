@@ -1,4 +1,5 @@
-import { DT, TICK_RATE, UNIT_DEFS, type MoveInputLike, type MovementEnv, type NavGrid, type UnitDef, type Vec2, type ZoneId } from '@arena/shared';
+import { ARENA_MAP, DT, TICK_RATE, countTargets, type EntityId, type MoveInputLike, type MovementEnv, type NavGrid, type TargetQuery, type TeamId, type Vec2, type ZoneId } from '@arena/shared';
+import { createMirrorTargetEnv } from './mirrorTargetEnv';
 import { SimReconciler, type InputHandle } from '@colyseus/sdk';
 import { MoveInputSender } from './MoveInputSender';
 import { copyHeroControl, createHeroControl, createPredictedHero, HeroStepper, type HeroControl, type PredictedHero } from './predictHero';
@@ -53,7 +54,6 @@ export class Prediction {
   readonly sender: MoveInputSender;
   private readonly input: InputHandle<MoveInputLike>;
   private readonly stepper: HeroStepper;
-  private readonly speeds = new Map<string, number>();
   private recon: SimReconciler<MoveInputLike, Pose, HeroWorld> | null = null;
   private world: HeroWorld = { hero: createPredictedHero() };
   private ownId: string | null = null;
@@ -78,17 +78,32 @@ export class Prediction {
     private readonly mirror: StateMirror,
     env: MovementEnv,
     nav: NavGrid,
-    units: readonly UnitDef[] = UNIT_DEFS,
   ) {
     this.input = room.input();
     this.sender = new MoveInputSender(this.input);
-    let maxSpeed = 0;
-    for (const u of units) {
-      const s = u.stats.moveSpeed ?? 0;
-      this.speeds.set(u.id, s);
-      maxSpeed = Math.max(maxSpeed, s);
-    }
-    this.stepper = new HeroStepper(env, nav, maxSpeed);
+    const targets = createMirrorTargetEnv(mirror, ARENA_MAP);
+    const seeker: { self: EntityId | null; team: TeamId; zone: ZoneId } = { self: null, team: 'heroes', zone: 'arena' };
+    const circle = { kind: 'circle' as const, x: 0, y: 0, r: 0 };
+    const query: TargetQuery = { seeker, filter: { team: 'enemy' }, shape: circle };
+    const enemyInRange = (h: PredictedHero): boolean => {
+      const own = this.ownEntity();
+      seeker.self = h.self as EntityId;
+      seeker.team = ((own?.components.team as { team?: TeamId } | undefined)?.team ?? 'heroes') as TeamId;
+      seeker.zone = h.zone;
+      circle.x = h.x;
+      circle.y = h.y;
+      circle.r = h.attackRange + h.radius;
+      return countTargets(targets, query) > 0;
+    };
+    this.stepper = new HeroStepper(env, nav, 0, (id, out) => {
+      const e = this.mirror.entities.get(String(id));
+      const p = e?.components.position as { x?: number; y?: number } | undefined;
+      if (!e || !p || typeof p.x !== 'number' || typeof p.y !== 'number') return false;
+      out.x = p.x;
+      out.y = p.y;
+      out.r = (e.components.collider as { radius?: number } | undefined)?.radius ?? 0;
+      return true;
+    }, enemyInRange);
   }
 
   /** Call once per render frame with the rAF timestamp (ms). */
@@ -233,8 +248,21 @@ export class Prediction {
     h.self = e.eid;
     h.zone = ((c.zone as { zone?: string } | undefined)?.zone as ZoneId | undefined) ?? h.zone;
     h.radius = (c.collider as { radius?: number } | undefined)?.radius ?? h.radius;
-    const defId = (c.unitKind as { defId?: string } | undefined)?.defId;
-    h.speed = (defId !== undefined ? this.speeds.get(defId) : undefined) ?? h.speed;
+    // Speed is the server's computed moveSpeed (haste, slow, level); none synced yet → no local movement.
+    h.speed = (c.unitStats as { moveSpeed?: number } | undefined)?.moveSpeed ?? 0;
+    h.attackRange = (c.unitStats as { attackRange?: number } | undefined)?.attackRange ?? 0;
+    h.dead = c.dead !== undefined;
+    this.stepper.setMaxNeighbourSpeed(this.maxMirroredSpeed());
+  }
+
+  /** Fastest synced moveSpeed among mirrored units (linear scan, no allocation). */
+  private maxMirroredSpeed(): number {
+    let max = 0;
+    for (const e of this.mirror.entities.values()) {
+      const s = (e.components.unitStats as { moveSpeed?: number } | undefined)?.moveSpeed;
+      if (typeof s === 'number' && s > max) max = s;
+    }
+    return max;
   }
 
   private ownEntity(): MirrorEntity | undefined {

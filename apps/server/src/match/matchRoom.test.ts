@@ -20,6 +20,8 @@ afterAll(async () => {
 });
 
 const entitiesOf = (state: unknown): Map<string, NetEntityLike> => (state as MatchStateLike).entities as unknown as Map<string, NetEntityLike>;
+/** Units only: the match singleton (team progress) has no position. */
+const unitsOf = (state: unknown): number => [...entitiesOf(state).values()].filter((ne) => ne.position !== undefined).length;
 
 function ownedBy(state: unknown, sessionId: string): NetEntityLike | undefined {
   for (const ne of entitiesOf(state).values()) if (ne.owner?.player === sessionId) return ne;
@@ -81,7 +83,7 @@ describe('MatchRoom', () => {
     await ticks(room, 1);
     expect(ownedBy(room.state, a.sessionId)).toBeDefined();
     expect(ownedBy(room.state, b.sessionId)).toBeDefined();
-    expect(entitiesOf(room.state).size).toBe(2);
+    expect(unitsOf(room.state)).toBe(2);
   });
 
   it('click moves the unit', async () => {
@@ -231,7 +233,7 @@ describe('MatchRoom', () => {
     await b.waitForNextPatch();
     expect(ownedBy(room.state, aId)).toBeUndefined();
     expect(ownedBy(b.state, aId)).toBeUndefined();
-    expect(entitiesOf(b.state).size).toBe(1);
+    expect(unitsOf(b.state)).toBe(1);
   });
 
   it('patches are driven by the sim tick: every patch advances the tick by exactly 1', async () => {

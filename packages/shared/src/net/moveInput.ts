@@ -3,7 +3,8 @@
  * the player steers. The server's InputAdapter turns frame changes into sim Intents.
  *
  * - `dx, dy`: joystick vector (0, 0 = not held). Non-zero overrides any click move.
- * - `tx, ty, clickSeq`: click-to-move. A changed `clickSeq` (uint16, wraps) means "move to (tx, ty)".
+ * - `tx, ty, clickSeq`: click commands. A changed `clickSeq` (uint16, wraps) means a new command:
+ * - `cmd` picks it (ADR 0011): 0 move to (tx, ty), 1 attack-move to (tx, ty), 2 attack unit `target` (entity id).
  */
 export interface MoveInputLike {
   dx: number;
@@ -11,10 +12,18 @@ export interface MoveInputLike {
   tx: number;
   ty: number;
   clickSeq: number;
+  cmd: number;
+  target: number;
 }
 
 /** Sanitize ranges per numeric field (the whole map fits well inside ±1000). */
-export const MOVE_INPUT_FIELDS = { dx: [-1, 1], dy: [-1, 1], tx: [-1000, 1000], ty: [-1000, 1000] } as const;
+/** Click command kinds carried in `cmd`. */
+export const MOVE_CMD = { move: 0, attackMove: 1, attackUnit: 2 } as const;
+
+export const MOVE_INPUT_FIELDS = { dx: [-1, 1], dy: [-1, 1], tx: [-1000, 1000], ty: [-1000, 1000], cmd: [0, 2], target: [0, 2 ** 31 - 1] } as const;
+
+/** Fields that must be whole numbers on the wire (uint8 / uint32). */
+const INTEGER_FIELDS: ReadonlySet<string> = new Set(['cmd', 'target']);
 
 const FIELD_NAMES = Object.keys(MOVE_INPUT_FIELDS) as (keyof typeof MOVE_INPUT_FIELDS)[];
 
@@ -27,7 +36,8 @@ export function sanitizeMoveInput(input: MoveInputLike): void {
   for (const k of FIELD_NAMES) {
     const v = input[k];
     const [min, max] = MOVE_INPUT_FIELDS[k];
-    input[k] = Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : 0;
+    const clamped = Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : 0;
+    input[k] = INTEGER_FIELDS.has(k) ? Math.round(clamped) : clamped;
   }
 }
 
@@ -38,7 +48,7 @@ export interface MoveFrameTrack {
 }
 
 /** What one real (non-idle) frame asks for; the caller builds the Intent from the frame's fields. */
-export type MoveFrameAction = 'none' | 'moveDir' | 'moveTo' | 'stop';
+export type MoveFrameAction = 'none' | 'moveDir' | 'moveTo' | 'attackMove' | 'attackUnit' | 'stop';
 
 /**
  * Reads one real MoveInput frame (review focus 2), updating `track`. Shared by the server's InputAdapter
@@ -57,7 +67,7 @@ export function readMoveFrame(frame: MoveInputLike, track: MoveFrameTrack): Move
   }
   const released = track.stickHeld;
   track.stickHeld = false;
-  if (clicked) return 'moveTo';
+  if (clicked) return frame.cmd === MOVE_CMD.attackUnit ? 'attackUnit' : frame.cmd === MOVE_CMD.attackMove ? 'attackMove' : 'moveTo';
   return released ? 'stop' : 'none';
 }
 
@@ -71,6 +81,8 @@ export function zeroMoveInput(input: MoveInputLike): void {
   input.tx = 0;
   input.ty = 0;
   input.clickSeq = 0;
+  input.cmd = 0;
+  input.target = 0;
 }
 
 /**

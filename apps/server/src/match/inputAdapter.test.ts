@@ -2,7 +2,7 @@ import { sanitizeMoveInput, type Intent, type MoveInputLike } from '@arena/share
 import { describe, expect, it } from 'vitest';
 import { InputAdapter } from './inputAdapter';
 
-const frame = (f: Partial<MoveInputLike> = {}): MoveInputLike => ({ dx: 0, dy: 0, tx: 0, ty: 0, clickSeq: 0, ...f });
+const frame = (f: Partial<MoveInputLike> = {}): MoveInputLike => ({ dx: 0, dy: 0, tx: 0, ty: 0, clickSeq: 0, cmd: 0, target: 0, ...f });
 
 /** Feeds real (non-idle) frames and returns what the adapter produced for each. */
 function feed(adapter: InputAdapter, frames: MoveInputLike[]): (Intent | null)[] {
@@ -93,5 +93,27 @@ describe('sanitizeMoveInput', () => {
     const f = frame({ dx: Number.NaN, dy: Number.POSITIVE_INFINITY, tx: Number.NaN, ty: Number.NEGATIVE_INFINITY });
     sanitizeMoveInput(f);
     expect(f).toEqual(frame());
+  });
+});
+
+describe('InputAdapter attack commands (M4)', () => {
+  it('attackUnit → attack { target }, attackMove → attackMove { x, y }', () => {
+    const a = new InputAdapter();
+    expect(feed(a, [frame({ clickSeq: 1, cmd: 2, target: 42 }), frame({ clickSeq: 2, cmd: 1, tx: 5, ty: -1 })])).toEqual([
+      { type: 'attack', target: 42 },
+      { type: 'attackMove', x: 5, y: -1 },
+    ]);
+  });
+
+  it('latest command wins', () => {
+    const a = new InputAdapter();
+    expect(feed(a, [frame({ clickSeq: 1, cmd: 2, target: 42 }), frame({ clickSeq: 2, cmd: 0, tx: 3, ty: 0 })])).toEqual([
+      { type: 'attack', target: 42 },
+      { type: 'moveTo', x: 3, y: 0 },
+    ]);
+    expect(feed(a, [frame({ clickSeq: 3, cmd: 0, tx: 1, ty: 1 }), frame({ clickSeq: 4, cmd: 2, target: 7 })])).toEqual([
+      { type: 'moveTo', x: 1, y: 1 },
+      { type: 'attack', target: 7 },
+    ]);
   });
 });

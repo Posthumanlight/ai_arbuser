@@ -1,4 +1,4 @@
-import { readMoveFrame, type Intent, type MoveFrameTrack, type MoveInputLike } from '@arena/shared';
+import { readMoveFrame, type EntityId, type Intent, type MoveFrameTrack, type MoveInputLike } from '@arena/shared';
 
 /** Ticks without a packet before a held joystick counts as released (250 ms at 20 Hz). */
 export const JOYSTICK_IDLE_RELEASE_TICKS = 5;
@@ -35,6 +35,10 @@ export class InputAdapter {
         return { type: 'moveDir', dx: latest.dx, dy: latest.dy };
       case 'moveTo':
         return { type: 'moveTo', x: latest.tx, y: latest.ty };
+      case 'attackMove':
+        return { type: 'attackMove', x: latest.tx, y: latest.ty };
+      case 'attackUnit':
+        return { type: 'attack', target: latest.target as EntityId };
       case 'stop':
         return { type: 'stop' };
       case 'none':

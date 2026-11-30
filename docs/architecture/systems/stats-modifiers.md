@@ -1,6 +1,7 @@
 # Stats and modifiers
 
-> **Phase:** `stats` (`StatRecomputeSystem`, `CcFlagsSystem`, `RegenSystem`) · **Location:** `shared/src/sim/stats/`
+> **Phase:** `stats` (`StatRecomputeSystem`, `RegenSystem`; `CcFlagsSystem` *planned*) · **Location:** `shared/src/sim/stats/`
+> **Status (M3):** built: modifiers, team-level growth, clamps, health/mana with regen, sync, debug stat play. *Planned:* `CcFlags`, shields, the strongest-slow rule (status system).
 > **Rules:** [design/heroes.md](../../design/heroes.md#stats) · **Decision:** [ADR 0003](../../adr/0003-flat-stats-growth.md)
 
 ## Purpose
@@ -34,18 +35,23 @@ Clamps live in `data/stats.ts` (*draft*):
 
 | Component | Data | Synced |
 |---|---|---|
-| `Stats` | `base: Float64Array`, `final: Float64Array`, `dirty: boolean` | `maxHp`, `maxMana`, `moveSpeed`, `attackRange` (for HUD, prediction and indicators) |
-| `Modifiers` | `list: Modifier[]` (pooled entries) | no |
-| `Health` | `hp`, `shield` (sum of shield instances, for display) | yes (`u32`: levels are uncapped) |
-| `Mana` | `mp` | yes |
-| `CcFlags` | `canMove`, `canAttack`, `canCast`, `targetable`, `damageable`, `ccImmune` (derived) | `canMove` and `canCast` only |
+| `Stats` | `base`, `growth: Float64Array` (from the def), `final: Float32Array`, `dirty: boolean` | no (see `UnitStats`) |
+| `UnitStats` | `maxHp`, `maxMana`, `moveSpeed`: a projection of `final`, written only by recompute | yes (`u32`, `u32`, `f32`) |
+| `Modifiers` | `list: Modifier[]` | no |
+| `Health` | `hp` (float in the sim) | yes (`u32`, rounded by the adapter: levels are uncapped) |
+| `Mana` | `mp`; only units with `maxMana > 0` have it | yes (`u32`) |
+| `CcFlags` *(planned)* | `canMove`, `canAttack`, `canCast`, `targetable`, `damageable`, `ccImmune` (derived) | `canMove` and `canCast` only |
+
+- **`final` is a `Float32Array`** (*my call*, M3): the synced `f32` `moveSpeed` is then bit-identical to the value the server steers with, so client prediction is exact.
+- **`UnitStats`** keeps the wire small: clients get only what the HUD and prediction need. The full stat list reaches the client only through the dev-only `debug:heroStats` message.
+- Shields are not in `Health` yet (no shields exist). `attackRange` will join `UnitStats` when indicators need it.
 
 ## Data
 
 ```ts
 type ModOp = 'flat' | 'pctAdd' | 'pctMul';
-interface Modifier { stat: StatId; op: ModOp; value: number; source: ModSourceKey }
-// ModSourceKey: 'level' | `item:${slot}` | `status:${instanceId}` | 'scaling' | 'duel-handicap'
+interface Modifier { stat: StatKey; op: ModOp; value: number; source: string }
+// source: `item:${slot}` | `status:${instanceId}` | 'scaling' | 'duel-handicap' | `debug:${preset}:${n}`
 interface StatBlockDef { [K in StatKey]?: number }               // base values in hero/creep defs
 interface GrowthDef    { [K in StatKey]?: number }               // per level (heroes)
 ```
@@ -58,16 +64,19 @@ There is no per-unit `Level` component. Heroes read the shared **team level** fr
 base(s)  = def.base[s] + def.growth[s] × (level − 1)          // level = team level (heroes)
 final(s) = clamp( (base(s) + Σ flat(s)) × (1 + Σ pctAdd(s)) × Π (1 + pctMul(s)) )
 ```
-- `pctAdd` stacks additively (most item and buff percentages). `pctMul` stacks multiplicatively (rare: scaling, enrage, the boss slow-resistance factor).
-- **Slows** are `pctMul` on `moveSpeed` with negative values, so they compound but never reach zero. Only the **strongest** slow applies (*draft*). That rule is implemented in the status system, which tags slow modifiers and keeps only the maximum.
+- **Owner rule (2026-11-30):** `pctAdd` sources **sum**; `pctMul` sources **compound** and apply **after** `pctAdd`. Most item and buff percentages are `pctAdd`; `pctMul` is for scaling, enrage, the boss slow-resistance factor.
+- **Worked example** (dummy hero, base `moveSpeed` 5): two `pctAdd` +0.2 → 5 × (1 + 0.4) = **7**. Add two `pctMul` +0.2 → 7 × 1.2 × 1.2 = 10.08 → clamped to **9**. One of each → 5 × 1.2 × 1.2 = **7.2**.
+- **Slows** are `pctMul` on `moveSpeed` with negative values, so they compound but never reach zero. Only the **strongest** slow applies (*draft*). That rule belongs to the status system (tag slow modifiers, keep only the maximum); until statuses exist (M3), slows compound like any `pctMul`.
 - `abilityHaste` is used as `cooldownTicks × 100 / (100 + haste)`, evaluated where the cooldown is set.
 
-`computeStat(base, mods, statId, clamps): number` is a **pure function**, tested in isolation.
+`computeStat(base, flat, addSum, mulProd, clamp): number` is a **pure function**, tested in isolation.
 
 ## Algorithm
 - A team level-up marks **every hero** dirty (one level, many heroes).
-- Anything that changes modifiers (item add/remove, status apply/remove/stack change, scaling) calls `StatService.addModifiers(e, mods)` / `removeBySource(e, source)` and sets `Stats.dirty = true`. They never write `final` directly.
-- `StatRecomputeSystem` (phase `stats`): for dirty entities only, recompute every stat in a single pass over the modifier list (accumulate into scratch arrays, so there are no allocations).
+- Anything that changes modifiers (item add/remove, status apply/remove/stack change, scaling) calls `StatService.addModifier(e, mod)` / `removeBySource(e, source)`, which set `Stats.dirty`. Nothing else writes `final`.
+- `StatRecomputeSystem` (phase `stats`): for dirty entities only, recompute every stat in a single pass over the modifier list (accumulate into scratch arrays, so there are no allocations). `spawnUnit` recomputes immediately, so a new unit has valid stats on its first tick.
+- **Timing:** recompute runs in `stats`, after `movement`. A modifier added during tick N reaches movement on tick N+1; client prediction absorbs that tick as a small blended correction.
+- **`maxMoveSpeed()`:** the fastest final `moveSpeed` among living units (cached; rescanned when a `moveSpeed` changes or a unit despawns). Steering uses it as the avoidance reach bound; the client predictor uses the max synced `moveSpeed` the same way.
 - **HP/mana on max change:** if `maxHp` increases, add the delta to `hp` (so buying HP heals by that amount); if it decreases, clamp `hp`. The same applies to mana.
 - `RegenSystem`: `hp += hpRegen × dt`, unless the unit is dead. No regen in duel countdowns.
 - `CcFlagsSystem`: derives the flags from the entity's active status **tags** ([status-effects](status-effects.md#crowd-control-tags)). Flags are recomputed only when the status set changed (a dirty flag shared with stats).
@@ -75,8 +84,9 @@ final(s) = clamp( (base(s) + Σ flat(s)) × (1 + Σ pctAdd(s)) × Π (1 + pctMul
 ## Read API (ISP)
 
 ```ts
-interface ReadonlyStats { get(e: EntityId, s: StatId): number }   // what effect handlers & AI get
+interface ReadonlyStats { get(e: EntityId, k: StatKey): number; maxMoveSpeed(): number }   // what systems, effect handlers & AI get
 ```
+`StatService` (`ctx.services.stats`, also `sim.stats`) adds `addModifier`, `removeBySource`, `modifiers`, `markDirty`, `markHeroesDirty`, `recompute`, and `breakdown(e, k, out)` (base, Σflat, Σ%add, Π%mul, final: for tooltips and the dev panel).
 
 ## Events
 None. Stats are derived state. The client sees `maxHp` etc. through sync.
@@ -92,5 +102,5 @@ None. Stats are derived state. The client sees `maxHp` etc. through sync.
 - Removal by source removes only that source's modifiers.
 
 ## Open questions
-- Strongest-slow-only vs. compounding slows? (*draft: strongest only*)
+- Strongest-slow-only vs. compounding slows? (*draft: strongest only, built with the status system; M3 compounds*)
 - Should armor and magic resist penetration stats exist in v1? (*draft: no*)

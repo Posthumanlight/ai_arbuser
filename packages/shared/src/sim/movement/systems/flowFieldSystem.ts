@@ -2,6 +2,7 @@ import type { ZoneId } from '../../../data/maps/types';
 import type { Vec2 } from '../../../math/vec2';
 import type { System } from '../../context';
 import { Motion, Position, UnitKind, Zone } from '../../components/core';
+import { isActive } from '../../combat/life';
 
 /** Fields are rebuilt this often per zone (engine tuning). Zones are staggered by index. */
 export const FLOW_REBUILD_INTERVAL = 5;
@@ -27,7 +28,7 @@ export function createFlowFieldSystem(): System {
       }
       if (demand.size === 0) return;
       for (const e of world.query(UnitKind, Position, Zone).entities) {
-        if (world.getOrThrow(e, UnitKind).kind !== 'hero') continue;
+        if (world.getOrThrow(e, UnitKind).kind !== 'hero' || !isActive(world, e)) continue;
         const zone = world.getOrThrow(e, Zone).zone;
         if (!demand.has(zone)) continue;
         let list = sources.get(zone);

@@ -10,7 +10,7 @@ import { FlowField } from './flowField';
 import { NavGrid } from './navGrid';
 import { OccupancyGrid } from './occupancy';
 
-const SEEKER: UnitDef = { id: 'unit.seeker', kind: 'creep', radius: 0.5, stats: { moveSpeed: 5 }, visual: 'placeholder.unit' };
+const SEEKER: UnitDef = { id: 'unit.seeker', kind: 'creep', radius: 0.5, stats: { base: { moveSpeed: 5 } }, visual: 'placeholder.unit' };
 
 const dirTo = (from: Vec2, to: Vec2): Vec2 => {
   const d = Math.hypot(to.x - from.x, to.y - from.y);

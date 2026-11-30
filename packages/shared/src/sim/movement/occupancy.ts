@@ -1,5 +1,6 @@
 import type { EntityId, World } from '../../ecs';
 import { Collider, Motion, Position } from '../components/core';
+import { isActive } from '../combat/life';
 import type { NavGrid } from './navGrid';
 
 /** Engine tuning for path planning (not game balance). Draft values. */
@@ -42,6 +43,7 @@ export class OccupancyGrid {
     const g = this.grid;
     const cs = g.cellSize;
     for (const e of world.query(Position, Collider, Motion).entities) {
+      if (!isActive(world, e)) continue;
       const p = world.getOrThrow(e, Position);
       // Inflated by the planning agent's radius: a cell centre inside this disc is a spot the agent cannot stand on.
       const r = world.getOrThrow(e, Collider).radius + g.clearance;

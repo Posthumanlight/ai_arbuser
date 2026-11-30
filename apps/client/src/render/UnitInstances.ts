@@ -16,7 +16,8 @@ import { facingToRotationY } from './coords';
 
 export type UnitStyle = 'own' | 'ally' | 'enemy';
 
-const RING_COLORS: Record<UnitStyle, Color> = {
+/** Own / ally / enemy colours (ground rings, HP bar fills). */
+export const STYLE_COLORS: Readonly<Record<UnitStyle, Color>> = {
   own: new Color(0x4aa3ff),
   ally: new Color(0x9aa0a8),
   enemy: new Color(0xe0524a),
@@ -99,12 +100,12 @@ export class UnitInstances {
       m.setMatrixAt(slot, HIDDEN);
       m.count = this.highWater;
     }
-    this.meshes[RING]!.setColorAt(slot, RING_COLORS[style]);
+    this.meshes[RING]!.setColorAt(slot, STYLE_COLORS[style]);
   }
 
   setStyle(id: string, style: UnitStyle): void {
     const slot = this.slots.get(id);
-    if (slot !== undefined) this.meshes[RING]!.setColorAt(slot, RING_COLORS[style]);
+    if (slot !== undefined) this.meshes[RING]!.setColorAt(slot, STYLE_COLORS[style]);
   }
 
   remove(id: string): void {
@@ -113,6 +114,12 @@ export class UnitInstances {
     this.slots.delete(id);
     this.free.push(slot);
     for (const m of this.meshes) m.setMatrixAt(slot, HIDDEN);
+  }
+
+  /** Hides the unit until its next setPose (dead heroes waiting to respawn). */
+  hide(id: string): void {
+    const slot = this.slots.get(id);
+    if (slot !== undefined) for (const m of this.meshes) m.setMatrixAt(slot, HIDDEN);
   }
 
   /** Sim position and facing to world pose (sim (x, y) is world (x, 0, y)). */
@@ -150,7 +157,7 @@ export class UnitInstances {
       const m = new InstancedMesh(p.geometry, p.material, capacity);
       m.frustumCulled = false; // instances span the whole arena; the shared bounds would be wrong
       m.count = this.highWater;
-      if (i === RING) m.setColorAt(0, RING_COLORS.ally); // allocates instanceColor
+      if (i === RING) m.setColorAt(0, STYLE_COLORS.ally); // allocates instanceColor
       this.scene.add(m);
       return m;
     });

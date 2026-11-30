@@ -3,6 +3,8 @@
 > **Phase:** `combat` (`AutoAttackSystem`, `ProjectileSystem`, `AreaSystem`); damage itself is applied in `effects` via `DamageService`
 > **Location:** `shared/src/sim/combat/` · **Related:** [abilities](abilities.md), [status-effects](status-effects.md), [triggers](triggers.md)
 
+> **Status (M4):** built: melee auto-attacks (windup/recovery with fractional carry), idle auto-acquire, focus, attack-move, `DamageService` (crit on attacks, amp/reduction, armor/MR), skillshot projectiles (`firstOnRay` swept hit, stop at pillars and the zone edge), death (creeps removed, bounty XP) and a demo hero respawn (5 s, until Prep exists). *Planned:* ranged auto-attacks (homing projectiles), areas, shields, lifesteal/heal, triggers, `DamageLog`, crowd-control flags.
+
 ## Purpose
 - Auto-attacks for every unit.
 - Projectile and area runtime, shared by attacks and abilities.
@@ -20,6 +22,13 @@
 | `DamageLog` | ring buffer of `{ source, amount, tick }` (bosses, heroes) | no |
 
 ## Auto-attack loop (`AutoAttackSystem`)
+**As built (M4, *my calls*):**
+- **Idle auto-acquire never walks:** a unit with no movement goal attacks the nearest enemy already in range. Focus (`attack` intent from a player) and attack-move do walk (a `follow` goal at 0.8 × attack range).
+- **AI orders don't move the unit:** a chaser's brain keeps its movement (flow field, engagement slot) and only names the target once in range.
+- **Range test:** surface distance (centre distance − both radii) ≤ `attackRange`.
+- **Moving cancels the windup;** recovery can't be skipped (`readyAt` keeps the cadence).
+- **Melee only;** ranged attacks will spawn homing projectiles through the same effect.
+
 1. **Picking a target:**
    - **Players:** an `attack` intent sets the target. `attackMove` and idle auto-acquire pick the nearest valid enemy within `attackRange + acquireBonus` via `selectTargets` (DRY with abilities).
    - **AI:** its brain sets the `attack` intent.
@@ -34,6 +43,7 @@
 - `ProjectileSystem`: move by `speed × dt`. For collision, homing projectiles check distance to their target; skillshots test the swept circle against the spatial index (filtered by `canInteract`). On a hit, enqueue `onHit` effects with `target = hit unit`, and destroy the projectile unless pierce is left. Projectiles expire at `maxDistance`.
 - `AreaSystem`: at `activatesAt` (the telegraph delay), apply `effects` to the units inside, filtered. If `interval` is set, pulse until `expiresAt`. Areas are used for telegraphed boss slams, ground zones and auras.
 - Both are **spawned only by effects** (`spawnProjectile`, `spawnArea`). Attacks and abilities share them (DRY).
+- **As built (M4):** a skillshot starts just outside the caster's body, sweeps each tick's step with the shared `firstOnRay` (so it can't tunnel through a body), passes allies, and stops at pillars, the zone edge or its range. A projectile is not a unit (no `Collider`/`UnitKind`); clients render it from `ProjectileView` + `Position`.
 
 ## Damage pipeline (`DamageService.apply`)
 
@@ -57,6 +67,8 @@
 - **Kill credit:** `Dying.killer` is the last damaging **unit**. Summons credit their owner, and damage from areas and projectiles credits their `source`. Boss participation is computed from the `DamageLog` share ([match-director score](match-director.md#score)).
 
 ## Death (phase `death`, summary; rewards in [progression](progression.md))
+**As built (M4):** creeps are removed through the shared `despawnUnit`; a kill by a hero-team unit grants the victim's `bounty.xp` once (overkill in one tick still dies once). Heroes get `Dead { respawnAt }` (synced), stay in the world hidden and out of every query (`isActive`), and `RespawnSystem` (phase `director`) brings them back after `RESPAWN_SECONDS` at a free spot near a spawn point, at full hp and mana. This replaces "dead until Prep" until rounds exist.
+
 `DeathSystem`: for each unit with `Dying`:
 - emit `unitDied`
 - remove statuses (except permanent ones on heroes), clear casts and attacks
