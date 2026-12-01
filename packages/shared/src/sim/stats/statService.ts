@@ -1,6 +1,6 @@
 import type { EntityId, World } from '../../ecs';
 import { STAT_CLAMPS } from '../../data/stats';
-import { Team, Health, Mana, Modifiers, Stats, UnitKind, UnitStats } from '../components/core';
+import { Team, Health, Modifiers, Stats, UnitKind, UnitStats } from '../components/core';
 import { computeStat } from './computeStat';
 import type { Modifier } from './modifiers';
 import { STAT_KEYS, statIndex, type StatKey } from './stats';
@@ -35,7 +35,6 @@ const N = STAT_KEYS.length;
 const CLAMPS = STAT_KEYS.map((k) => STAT_CLAMPS[k]);
 const MOVE_SPEED = statIndex('moveSpeed');
 const MAX_HP = statIndex('maxHp');
-const MAX_MANA = statIndex('maxMana');
 const ATTACK_RANGE = statIndex('attackRange');
 
 /**
@@ -72,6 +71,23 @@ export class StatService implements ReadonlyStats {
   addModifier(e: EntityId, m: Modifier): void {
     this.world.getOrThrow(e, Modifiers).list.push(m);
     this.markDirty(e);
+  }
+
+  /**
+   * Sets the value of `e`'s modifier with `m`'s (source, stat, op), adding it when absent (dynamic status
+   * modifiers, status-effects.md). Marks the unit dirty only when the value actually changes.
+   */
+  replaceModifier(e: EntityId, m: Modifier): void {
+    const list = this.world.getOrThrow(e, Modifiers).list;
+    for (let i = 0; i < list.length; i++) {
+      const cur = list[i]!;
+      if (cur.source !== m.source || cur.stat !== m.stat || cur.op !== m.op) continue;
+      if (cur.value === m.value) return;
+      list[i] = m;
+      this.markDirty(e);
+      return;
+    }
+    this.addModifier(e, m);
   }
 
   /** Removes every modifier of `source` on `e`; returns how many were removed (0: no-op). */
@@ -125,7 +141,6 @@ export class StatService implements ReadonlyStats {
     const level = this.levelOf(e);
     const oldSpeed = s.final[MOVE_SPEED];
     const oldMaxHp = s.final[MAX_HP]!;
-    const oldMaxMana = s.final[MAX_MANA]!;
     for (let i = 0; i < N; i++) {
       s.final[i] = computeStat(s.base[i]! + s.growth[i]! * (level - 1), this.flat[i]!, this.add[i]!, this.mul[i]!, CLAMPS[i]!);
     }
@@ -134,12 +149,9 @@ export class StatService implements ReadonlyStats {
     // Max-change rule: a higher max adds the difference (buying HP heals), a lower max clamps.
     const h = this.world.get(e, Health);
     if (h) h.hp = followMax(h.hp, oldMaxHp, s.final[MAX_HP]!);
-    const m = this.world.get(e, Mana);
-    if (m) m.mp = followMax(m.mp, oldMaxMana, s.final[MAX_MANA]!);
     const view = this.world.get(e, UnitStats);
     if (view) {
       view.maxHp = s.final[MAX_HP]!;
-      view.maxMana = s.final[MAX_MANA]!;
       view.moveSpeed = s.final[MOVE_SPEED]!;
       view.attackRange = s.final[ATTACK_RANGE]!;
     }

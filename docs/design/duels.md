@@ -19,7 +19,7 @@ A competitive break between PvE rounds: **team against team**. PvP **never weake
 ## Fight rules
 1. Both teams are teleported to the **PvP arena**, a separate zone of the map, each to its own side.
 2. **Before the fight:**
-   - full HP and mana
+   - full HP
    - all cooldowns reset
    - all statuses removed except permanent passives and items
    - dead heroes are revived for the fight

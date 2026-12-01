@@ -1,7 +1,10 @@
 import type { EntityId, World } from '../../ecs';
 import type { DataRegistry } from '../../data/registry';
 import type { StatusDef, StatusId } from '../../data/statuses/types';
+import { evaluateScalar } from '../../data/scalar';
 import { isAliveNow } from '../combat/life';
+import { Health } from '../components/core';
+import { statIndex, type StatKey } from '../stats/stats';
 import type { EffectContext } from '../effects/context';
 import { formatTrace } from '../effects/context';
 import type { EventSink } from '../events';
@@ -20,16 +23,30 @@ export interface StatusLifecycleHooks {
 
 const NO_HOOKS: StatusLifecycleHooks = { added: () => undefined, removed: () => undefined };
 
+/** The holder's HP as a fraction of its max, in [0, 1] (1 without Health yet, e.g. a passive applied at spawn). */
+function hpFrac(world: World, stats: StatService, e: EntityId): number {
+  const h = world.get(e, Health);
+  if (!h) return 1;
+  const max = stats.get(e, 'maxHp');
+  if (!(max > 0)) return 1;
+  return Math.min(1, Math.max(0, h.hp / max));
+}
+
 /** The modifier source of a status instance (traceable in the stat panel). */
 export const statusModSource = (inst: StatusInstance): string => `status:${inst.instanceId}:${inst.statusId}`;
 
 /**
  * The only place statuses are added and removed (status-effects.md): stacking policies, modifiers
- * (via StatService), lifecycle hooks (triggers) and events. Pulses and expiry run in StatusTickSystem.
+ * (via StatService; Scalar ones re-evaluated by `refreshDynamic` as the holder's HP changes), lifecycle hooks
+ * (triggers) and events. Pulses, expiry and the dynamic refresh run in StatusTickSystem.
  */
 export class StatusService {
   private nextInstanceId = 1;
   private hooks: StatusLifecycleHooks = NO_HOOKS;
+  // Scratch for dynamic modifier evaluation (bound once: no closure per evaluation).
+  private readonly self: { hpFrac: number; missingHpFrac: number } = { hpFrac: 1, missingHpFrac: 0 };
+  private snapshot: Float32Array = new Float32Array(0);
+  private readonly readSnapshot = (k: StatKey): number => this.snapshot[statIndex(k)]!;
 
   constructor(
     private readonly world: World,
@@ -61,6 +78,7 @@ export class StatusService {
         case 'refresh':
           existing.expiresAt = this.expiry(def, tick);
           existing.ctx = ctx;
+          this.evaluateDynamic(target, existing, def, hpFrac(this.world, this.stats, target)); // the new applier's snapshot
           this.emitApplied(target, existing, ctx, true);
           return existing;
         case 'independent':
@@ -78,11 +96,13 @@ export class StatusService {
       appliedAt: tick,
       expiresAt: this.expiry(def, tick),
       nextPulseAt: def.periodic ? tick + secondsToTicks(def.periodic.interval) : null,
+      lastHpFrac: null,
       ctx,
     };
     holder.list.push(inst);
     const src = statusModSource(inst);
-    for (const m of def.modifiers ?? []) this.stats.addModifier(target, { stat: m.stat, op: m.op, value: m.value, source: src });
+    for (const m of def.modifiers ?? []) if (typeof m.value === 'number') this.stats.addModifier(target, { stat: m.stat, op: m.op, value: m.value, source: src });
+    this.evaluateDynamic(target, inst, def, hpFrac(this.world, this.stats, target));
     this.hooks.added(target, inst, def);
     this.emitApplied(target, inst, ctx, false);
     return inst;
@@ -124,6 +144,40 @@ export class StatusService {
 
   has(target: EntityId, statusId: StatusId, source?: EntityId): boolean {
     return this.world.get(target, Statuses)?.list.some((s) => s.statusId === statusId && (source === undefined || s.source === source)) ?? false;
+  }
+
+  /**
+   * Re-evaluates the dynamic (Scalar) modifiers of `holder`'s statuses whose cached HP fraction is stale
+   * (phase `status`, StatusTickSystem). Nothing happens while the HP fraction stays put.
+   */
+  refreshDynamic(holder: EntityId): void {
+    const list = this.world.get(holder, Statuses)?.list;
+    if (!list || list.length === 0) return;
+    let frac = -1; // computed on the first dynamic instance only
+    for (const inst of list) {
+      if (inst.lastHpFrac === null) continue;
+      if (frac < 0) frac = hpFrac(this.world, this.stats, holder);
+      if (inst.lastHpFrac !== frac) this.evaluateDynamic(holder, inst, this.data.status(inst.statusId), frac);
+    }
+  }
+
+  /**
+   * Writes the Scalar modifiers of `inst` (applier's level and stat snapshot, the holder's HP state) through
+   * StatService.replaceModifier and caches the HP fraction they were evaluated at. No-op without any.
+   */
+  private evaluateDynamic(holder: EntityId, inst: StatusInstance, def: StatusDef, frac: number): void {
+    const mods = def.modifiers;
+    if (!mods) return;
+    const src = statusModSource(inst);
+    this.self.hpFrac = frac;
+    this.self.missingHpFrac = 1 - frac;
+    this.snapshot = inst.ctx.sourceStats;
+    for (const m of mods) {
+      if (typeof m.value === 'number') continue;
+      const value = evaluateScalar(m.value, inst.ctx.level, this.readSnapshot, undefined, this.self);
+      this.stats.replaceModifier(holder, { stat: m.stat, op: m.op, value, source: src });
+      inst.lastHpFrac = frac;
+    }
   }
 
   private expiry(def: StatusDef, tick: number): number | null {

@@ -3,7 +3,6 @@ import {
   DEBUG_MOD_MAX_STACKS,
   DEBUG_MOD_PRESETS,
   Health,
-  Mana,
   STAT_KEYS,
   Statuses,
   Team,
@@ -59,14 +58,12 @@ export function grantDebugLevel(sim: Simulation, hero: EntityId): void {
 }
 
 /**
- * Sets the hero's hp and mana to DEBUG_HURT_FRACTION of max. Dev-only direct component writes: there is
+ * Sets the hero's hp to DEBUG_HURT_FRACTION of max. Dev-only direct component writes: there is
  * no damage pipeline yet, and this must not become one.
  */
 export function hurtHero(sim: Simulation, hero: EntityId): void {
   const h = sim.world.get(hero, Health);
   if (h) h.hp = sim.stats.get(hero, 'maxHp') * DEBUG_HURT_FRACTION;
-  const m = sim.world.get(hero, Mana);
-  if (m) m.mp = sim.stats.get(hero, 'maxMana') * DEBUG_HURT_FRACTION;
 }
 
 /** The own hero's numbers for the dev stat panel (`debug:heroStats`); `traces` are its last traced hits. */
@@ -82,7 +79,6 @@ export function buildHeroStats(sim: Simulation, hero: EntityId, traces: readonly
     xp: p.xp,
     xpToNext: p.xpToNext,
     hp: sim.world.get(hero, Health)?.hp ?? 0,
-    mp: sim.world.get(hero, Mana)?.mp ?? 0,
     finals,
     moveSpeed,
     modifiers: sim.stats.modifiers(hero).map((m) => ({ ...m })),

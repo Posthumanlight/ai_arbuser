@@ -4,8 +4,6 @@ import type { StatKey } from '@arena/shared';
 export const STAT_LABELS: Record<StatKey, string> = {
   maxHp: 'Max Health',
   hpRegen: 'Health Regen',
-  maxMana: 'Max Mana',
-  manaRegen: 'Mana Regen',
   attackDamage: 'Attack Damage',
   abilityPower: 'Ability Power',
   armor: 'Armor',
@@ -17,6 +15,7 @@ export const STAT_LABELS: Record<StatKey, string> = {
   moveSpeed: 'Move Speed',
   abilityHaste: 'Ability Haste',
   lifesteal: 'Lifesteal',
+  abilityVamp: 'Ability vamp',
   damageAmp: 'Damage Amp',
   damageReduction: 'Damage Reduction',
 };

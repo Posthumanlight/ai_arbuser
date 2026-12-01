@@ -18,6 +18,8 @@ export type SimEvent =
   | { type: 'castRejected'; unit: EntityId; slot: AbilitySlot; reason: CastRejection }
   /** `origin` is the causing step (`ability:ability.arc-bolt`); `trace` the whole chain, root first. */
   | { type: 'damageDealt'; source: EntityId; target: EntityId; targetKind: string; amount: number; damageType: DamageType; crit: boolean; origin: string; trace: string }
+  /** HP restored to `target` (never above max); `origin`/`trace` as in damageDealt (a vampirism heal ends in `vamp:abilityVamp` or `vamp:lifesteal`). */
+  | { type: 'healed'; source: EntityId; target: EntityId; amount: number; origin: string; trace: string }
   | { type: 'statusApplied'; unit: EntityId; statusId: string; source: EntityId; refreshed: boolean; trace: string }
   | { type: 'statusRemoved'; unit: EntityId; statusId: string; reason: 'expired' | 'removed' | 'death' | 'despawn' }
   | { type: 'goldGained'; unit: EntityId; amount: number; reason: 'kill' | 'sell' | 'debug' | 'round' }

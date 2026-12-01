@@ -8,7 +8,7 @@
 > - pure `resolvePurchase` (recursive components, lowest empty-or-freed slot), shared by the server and the shop HUD
 > - `ItemService` (modifiers with source `item:<slot>:<itemId>`; a passive is applied once however many held items grant it, counted from the inventory, and removed with the last one)
 > - `ShopRules` (injected; M5 demo rule `alwaysOpenShop`) and `ShopSystem` (phase `casting`): buy/sell intents, gold through `RewardService`, events `itemBought`/`itemSold`/`shopRejected`
-> - 8 draft items in `data/items/`, including the **Cinder Codex**: a data-only effect item (passive status → `onDamageDealt` trigger filtered to `originKind: 'ability'` → `status.cinder-burn`, 10% of the target's max HP per second for 5 s, `true` damage)
+> - 7 draft items in `data/items/` (the Mana Prism was removed in M7, ADR 0014; the Codex is now Vital Crystal + Runed Warhammer + 400 recipe, +150 maxHp, +12 attackDamage, +15 abilityHaste), including the **Cinder Codex**: a data-only effect item (passive status → `onDamageDealt` trigger filtered to `originKind: 'ability'` → `status.cinder-burn`, 10% of the target's max HP per second for 5 s, `true` damage)
 >
 > A dead hero can shop (the shop is a menu; buy/sell intents skip the "dead take no orders" gate). *Planned:* `uniqueGroup`, item actives, undo, Prep-only rules from the match director.
 

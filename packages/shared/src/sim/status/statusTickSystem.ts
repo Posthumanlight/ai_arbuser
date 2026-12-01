@@ -6,8 +6,8 @@ import { secondsToTicks } from '../phases';
 import { Statuses } from './statuses';
 
 /**
- * Phase `status`: periodic pulses, then expiry (status-effects.md). A pulse due on the expiry tick still
- * lands. Pulse effects run with the applier as source (its stats snapshotted at application) and the
+ * Phase `status`: periodic pulses, then expiry, then dynamic modifiers whose holder's HP fraction changed
+ * (status-effects.md). A pulse due on the expiry tick still lands. Pulse effects run with the applier as source (its stats snapshotted at application) and the
  * holder as target; their context starts a new chain (depth 0) whose trace ends in `status:<statusId>`.
  */
 export function createStatusTickSystem(): System {
@@ -31,6 +31,7 @@ export function createStatusTickSystem(): System {
           }
           if (inst.expiresAt !== null && inst.expiresAt <= ctx.tick) ctx.services.statuses.remove(e, inst, 'expired');
         }
+        ctx.services.statuses.refreshDynamic(e);
       }
     },
   };

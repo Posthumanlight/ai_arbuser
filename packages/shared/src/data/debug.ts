@@ -15,7 +15,7 @@ export type DebugModPreset = keyof typeof DEBUG_MOD_PRESETS;
 /** Most stacks of one preset at a time. */
 export const DEBUG_MOD_MAX_STACKS = 5;
 
-/** `debug:hurt` sets hp and mana to this fraction of their max. */
+/** `debug:hurt` sets hp to this fraction of their max. */
 export const DEBUG_HURT_FRACTION = 0.3;
 
 /** Source prefix of every debug modifier (clearing removes all of them). */

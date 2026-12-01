@@ -6,7 +6,7 @@ export function createOccupancySystem(): System {
     name: 'OccupancySystem',
     phase: 'movement',
     run(world, ctx) {
-      ctx.services.occupancy.stamp(world);
+      ctx.services.occupancy.stamp(world, ctx.services.ccCounts.phasing > 0);
     },
   };
 }

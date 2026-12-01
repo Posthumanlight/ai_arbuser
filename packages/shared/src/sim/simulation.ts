@@ -7,7 +7,6 @@ import {
   Collider,
   Facing,
   Health,
-  Mana,
   Modifiers,
   Motion,
   Owner,
@@ -44,10 +43,12 @@ import { createSpatialIndexSystem } from './movement/systems/spatialIndexSystem'
 import { createSteeringSystem } from './movement/systems/steeringSystem';
 import { DT, SIM_PHASES, type SimPhase } from './phases';
 import { createRng } from './rng';
+import { ResourceService } from './resources/resourceService';
 import { createRegenSystem } from './stats/regenSystem';
 import { createStatRecomputeSystem } from './stats/statRecomputeSystem';
 import { StatService } from './stats/statService';
 import { DamageService } from './combat/damageService';
+import { HealService } from './combat/healService';
 import { EffectQueue } from './effects/effectQueue';
 import { createEffectResolveSystem } from './effects/effectResolveSystem';
 import { createWorldTargetEnv } from './targeting/worldTargetEnv';
@@ -72,6 +73,8 @@ import { createStatsData } from './stats/stats';
 import { StatusService } from './status/statusService';
 import { createStatusTickSystem } from './status/statusTickSystem';
 import { Statuses } from './status/statuses';
+import { CcFlags, defaultCcFlags } from './status/ccFlags';
+import { createCcFlagsSystem } from './status/ccFlagsSystem';
 import { TriggerIndex } from './triggers/triggerIndex';
 import { RewardService } from './economy/rewardService';
 import { Wallet } from './economy/wallet';
@@ -146,7 +149,8 @@ function defaultSystems(mode: 'sandbox' | 'match'): System[] {
     createCastSystem(), // phase casting: validate, pay, cooldown, enqueue ability effects
     createAutoAttackSystem(), // phase combat: swings enqueue melee damage
     createProjectileSystem(), // phase combat: skillshots sweep for their first hit
-    createStatusTickSystem(), // phase status: periodic pulses enqueue, then expiry
+    createStatusTickSystem(), // phase status: periodic pulses enqueue, then expiry, then dynamic modifiers
+    createCcFlagsSystem(), // phase status, after the ticks: status tags → CcFlags (phasing that ends → free spot)
     createEffectResolveSystem(), // phase effects: drains the effect queue (damage, selections)
     createStatRecomputeSystem(), // phase stats: dirty units only
     createRegenSystem(), // phase stats, after recompute: never above the new max
@@ -189,6 +193,7 @@ export function createSimulation(o: SimulationOptions): Simulation {
   const effects = new EffectQueue();
   // Read at fire time (after `ctx` below exists): procs use the sim tick and seeded rng.
   const triggers = new TriggerIndex(world, statService, teamLevel, effects, { tick: () => ctx.tick, rng: (): Rng => ctx.rng });
+  const heal = new HealService(world, statService, events);
   const statuses = new StatusService(world, o.data, statService, events);
   statuses.setHooks(triggers);
   const services: SimServices = {
@@ -201,8 +206,10 @@ export function createSimulation(o: SimulationOptions): Simulation {
     zones,
     obstacles: map.obstacles,
     stats: statService,
+    resources: new ResourceService(world, o.data, statService, teamLevel),
     effects,
-    damage: new DamageService(world, statService, events, triggers),
+    heal,
+    damage: new DamageService(world, statService, events, triggers, heal),
     targets: createWorldTargetEnv(world, { spatial, obstacles: map.obstacles, zones }),
     progress,
     rewards: new RewardService(world, o.data, progress, events),
@@ -212,6 +219,7 @@ export function createSimulation(o: SimulationOptions): Simulation {
     shopRules: o.shopRules ?? (mode === 'match' ? match.shopRules() : alwaysOpenShop),
     match,
     shopRequests: new ShopRequests(),
+    ccCounts: { phasing: 0 },
   };
 
   const moveEnv = createWorldEnv(world, services);
@@ -265,7 +273,8 @@ export function createSimulation(o: SimulationOptions): Simulation {
       world.add(e, Stats, createStatsData(def.stats));
       world.add(e, Modifiers, { list: [] });
       world.add(e, Statuses, { list: [] });
-      world.add(e, UnitStats, { maxHp: 0, maxMana: 0, moveSpeed: 0, attackRange: 0 });
+      world.add(e, CcFlags, defaultCcFlags());
+      world.add(e, UnitStats, { maxHp: 0, moveSpeed: 0, attackRange: 0 });
       if (def.brain) world.add(e, Brain, { kind: def.brain.kind, target: null, targetSince: 0, nextThinkAt: nextThinkTick(ctx.tick, e, def.brain.thinkInterval) });
       if (s.owner !== undefined) world.add(e, Owner, { player: s.owner });
       if (def.kind === 'hero') {
@@ -285,10 +294,8 @@ export function createSimulation(o: SimulationOptions): Simulation {
       }
       world.flush();
       services.stats.recompute(e); // valid finals before the first tick
-      // Spawn at full; units without mana get no Mana component.
       world.add(e, Health, { hp: services.stats.get(e, 'maxHp') });
-      const maxMana = services.stats.get(e, 'maxMana');
-      if (maxMana > 0) world.add(e, Mana, { mp: maxMana });
+      services.resources.init(e); // only units whose def declares a hero resource (ADR 0014)
       world.flush();
       events.emit({ type: 'unitSpawned', unit: e });
       return e;

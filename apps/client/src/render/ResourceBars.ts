@@ -8,7 +8,7 @@ const HP_Y = 1.75; // above the placeholder head
 const MP_Y = HP_Y - (HP_H + MP_H) / 2 - 0.02;
 /** Fills sit this far in front of their backgrounds (toward the camera) so they never z-fight. */
 const FILL_LIFT = 0.01;
-const MANA_COLOR = new Color(0x3f7dff);
+const RESOURCE_COLOR =new Color(0x3f7dff);
 const HIDDEN = new Matrix4().makeScale(0, 0, 0);
 
 // Shared by every ResourceBars (never disposed per bar). Unlit, so bars read the same under any light.
@@ -20,12 +20,13 @@ const HP_BG = 0;
 const HP_FILL = 1;
 const MP_BG = 2;
 const MP_FILL = 3;
-/** Per-slot floats: sim x, sim y, hp fill, mp fill (−1 = no mana bar). */
+/** Per-slot floats: sim x, sim y, hp fill, resource fill (−1 = no resource bar). */
 const STRIDE = 4;
 
 /**
- * HP and mana bars over every unit: 4 InstancedMeshes (hp bg/fill, mana bg/fill), so `drawCalls` is 4 for
- * any number of units. Bars face the camera; fills are left-anchored. Units without mana hide the mana pair.
+ * HP bars over every unit, plus a hero-resource bar for units that declare one (ADR 0014): 4 InstancedMeshes
+ * (hp bg/fill, resource bg/fill), so `drawCalls` is 4 for any number of units. Bars face the camera; fills are
+ * left-anchored. Units without a resource hide that pair (no shipped hero has one yet).
  * Slots are reused like UnitInstances; capacity doubles when exceeded.
  */
 export class ResourceBars {
@@ -61,7 +62,7 @@ export class ResourceBars {
     return this.cap;
   }
 
-  add(id: string, style: UnitStyle, hasMana: boolean): void {
+  add(id: string, style: UnitStyle, hasResource: boolean): void {
     if (this.slots.has(id)) this.remove(id);
     const slot = this.free.pop() ?? this.highWater++;
     while (slot >= this.cap) this.grow();
@@ -71,13 +72,13 @@ export class ResourceBars {
     this.data[o] = 0;
     this.data[o + 1] = 0;
     this.data[o + 2] = 0;
-    this.data[o + 3] = hasMana ? 0 : -1;
+    this.data[o + 3] = hasResource ? 0 : -1;
     for (const mesh of this.meshes) {
       mesh.setMatrixAt(slot, HIDDEN);
       mesh.count = this.highWater;
     }
     this.meshes[HP_FILL]!.setColorAt(slot, STYLE_COLORS[style]);
-    this.meshes[MP_FILL]!.setColorAt(slot, MANA_COLOR);
+    this.meshes[MP_FILL]!.setColorAt(slot, RESOURCE_COLOR);
   }
 
   setStyle(id: string, style: UnitStyle): void {
@@ -102,7 +103,7 @@ export class ResourceBars {
     for (const mesh of this.meshes) mesh.setMatrixAt(slot, HIDDEN);
   }
 
-  /** This frame's sim position and fill fractions (0..1). `mpFrac` is ignored for units without mana. */
+  /** This frame's sim position and fill fractions (0..1). `mpFrac` (resource) is ignored for units without a resource. */
   set(id: string, x: number, y: number, hpFrac: number, mpFrac: number): void {
     const slot = this.slots.get(id);
     if (slot === undefined) return;
@@ -165,7 +166,7 @@ export class ResourceBars {
       const mesh = new InstancedMesh(PLANE, material, capacity);
       mesh.frustumCulled = false; // instances span the whole arena; the shared bounds would be wrong
       mesh.count = this.highWater;
-      if (i === HP_FILL || i === MP_FILL) mesh.setColorAt(0, MANA_COLOR); // allocates instanceColor
+      if (i === HP_FILL || i === MP_FILL) mesh.setColorAt(0, RESOURCE_COLOR); // allocates instanceColor
       this.scene.add(mesh);
       return mesh;
     });

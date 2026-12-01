@@ -1,10 +1,12 @@
 import type { EntityId, World } from '../../ecs';
+import type { ZoneId } from '../../data/maps/types';
 import type { SimContext, System } from '../context';
-import { Collider, Motion, Position, UnitKind, Zone } from '../components/core';
+import { Collider, Motion, Position, Team, UnitKind, Zone, type TeamId } from '../components/core';
 import { AttackState } from '../combat/autoAttack';
 import type { Intent } from '../intents/types';
+import { canInteract } from '../targeting/canInteract';
+import type { TargetFilter } from '../targeting/types';
 import { Brain, nextThinkTick } from './components';
-import { isActive } from '../combat/life';
 
 const distTo = (world: World, p: { x: number; y: number }, other: EntityId): number => {
   const op = world.getOrThrow(other, Position);
@@ -12,6 +14,8 @@ const distTo = (world: World, p: { x: number; y: number }, other: EntityId): num
 };
 
 const SEEK: Intent = { type: 'seek' };
+/** Chasers hunt enemy heroes only. */
+const ENEMY_HEROES: TargetFilter = { team: 'enemy', kinds: ['hero'] };
 
 /**
  * Chaser creeps: follow the flow field toward the heroes; once a hero is within aggro range, follow it
@@ -19,19 +23,27 @@ const SEEK: Intent = { type: 'seek' };
  * changes. Between thinks (every 4 ticks, staggered by entity id) the last command persists.
  */
 export function createChaserBrainSystem(): System {
-  const validTarget = (world: World, e: EntityId, target: EntityId | null): boolean =>
-    target !== null &&
-    isActive(world, target) &&
-    world.get(target, UnitKind)?.kind === 'hero' &&
-    world.get(target, Zone)?.zone === world.get(e, Zone)?.zone;
+  // Scratch seeker, refilled per thinking unit (no allocation per think).
+  const seeker: { self: EntityId | null; team: TeamId; zone: ZoneId } = { self: null, team: 'enemies', zone: 'arena' };
+  const seekerFor = (world: World, e: EntityId): typeof seeker => {
+    seeker.self = e;
+    seeker.team = world.getOrThrow(e, Team).team;
+    seeker.zone = world.getOrThrow(e, Zone).zone;
+    return seeker;
+  };
 
-  const nearestHero = (world: World, e: EntityId, maxDist: number): EntityId | null => {
+  /** A target the brain may keep: canInteract (active, same zone, targetable, enemy hero). */
+  const validTarget = (world: World, ctx: SimContext, e: EntityId, target: EntityId | null): boolean =>
+    target !== null && canInteract(ctx.services.targets, seekerFor(world, e), target, ENEMY_HEROES);
+
+  const nearestHero = (world: World, ctx: SimContext, e: EntityId, maxDist: number): EntityId | null => {
     const p = world.getOrThrow(e, Position);
-    const zone = world.getOrThrow(e, Zone).zone;
+    const env = ctx.services.targets;
+    seekerFor(world, e);
     let best: EntityId | null = null;
     let bestD = maxDist;
     for (const h of world.query(UnitKind, Position, Zone).entities) {
-      if (world.getOrThrow(h, UnitKind).kind !== 'hero' || world.getOrThrow(h, Zone).zone !== zone || !isActive(world, h)) continue;
+      if (world.getOrThrow(h, UnitKind).kind !== 'hero' || !canInteract(env, seeker, h, ENEMY_HEROES)) continue;
       const hp = world.getOrThrow(h, Position);
       const d = Math.hypot(hp.x - p.x, hp.y - p.y);
       if (d < bestD || (d === bestD && best !== null && h < best)) {
@@ -50,11 +62,11 @@ export function createChaserBrainSystem(): System {
     const leash = def.aggroRadius * def.leashFactor;
     let target = brain.target;
     if (target !== null) {
-      const tp = validTarget(world, e, target) ? world.getOrThrow(target, Position) : null;
+      const tp = validTarget(world, ctx, e, target) ? world.getOrThrow(target, Position) : null;
       if (!tp || Math.hypot(tp.x - p.x, tp.y - p.y) > leash) target = null;
     }
     if (target === null || ctx.tick - brain.targetSince >= def.minTargetTicks) {
-      target = nearestHero(world, e, def.aggroRadius) ?? target;
+      target = nearestHero(world, ctx, e, def.aggroRadius) ?? target;
     }
     if (target !== brain.target) {
       brain.target = target;

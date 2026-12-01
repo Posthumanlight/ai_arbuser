@@ -6,7 +6,7 @@ import { CHASER_UNIT } from '../../data/units/chaser';
 import { DUMMY_UNIT } from '../../data/units/dummy';
 import type { UnitDef } from '../../data/units/types';
 import { createTestWorld, type TestWorld } from '../../testing/createTestWorld';
-import { Facing, Health, Mana, Position } from '../components/core';
+import { Facing, Health, Position } from '../components/core';
 import { Projectile } from '../combat/projectile';
 import type { SimEvent } from '../events';
 import type { PlayerId } from '../intents/types';
@@ -44,11 +44,10 @@ describe('casting (Arc Bolt)', () => {
     expect(t.sim.world.getOrThrow(second, Health).hp).toBe(220);
   });
 
-  it('mana is deducted and the cooldown is 80 ticks; recasting early is rejected', () => {
+  it('the cooldown is 80 ticks; recasting early is rejected', () => {
     const { t, hero } = setup();
     t.intent(P, { type: 'cast', slot: 'Q', x: 5, y: 0 });
     run(t, 1);
-    expect(t.sim.world.getOrThrow(hero, Mana).mp).toBeCloseTo(270 + 3 * 0.05, 5); // one tick of regen after paying
     const slot = t.sim.world.getOrThrow(hero, AbilitySet).slots.Q!;
     expect(slot.readyAt - slot.startedAt).toBe(80);
     t.intent(P, { type: 'cast', slot: 'Q', x: 5, y: 0 });
@@ -65,12 +64,8 @@ describe('casting (Arc Bolt)', () => {
     expect(slot.readyAt - slot.startedAt).toBe(40);
   });
 
-  it('rejections: mana, noAbility, locked; dead via validateCast', () => {
-    const { t, hero } = setup();
-    t.sim.world.getOrThrow(hero, Mana).mp = 10;
-    t.intent(P, { type: 'cast', slot: 'Q', x: 5, y: 0 });
-    expect(rejections(run(t, 1))).toEqual(['mana']);
-
+  it('rejections: noAbility, locked; dead via validateCast', () => {
+    const { t } = setup();
     const chaser = t.sim.spawnUnit(CHASER_UNIT.id, { at: { x: -8, y: 0 }, zone: 'arena', team: 'enemies' });
     t.sim.services.ai.push(chaser, { type: 'cast', slot: 'Q', x: 0, y: 0 });
     expect(rejections(run(t, 1))).toEqual(['noAbility']);
@@ -79,7 +74,7 @@ describe('casting (Arc Bolt)', () => {
     t.intent('locked' as PlayerId, { type: 'cast', slot: 'Q', x: 5, y: 6 });
     expect(rejections(run(t, 1))).toEqual(['locked']);
 
-    const view: CastView = { active: false, level: 1, mana: 300, ability: () => ARC_BOLT, readyAt: () => 0, stat: () => 0 };
+    const view: CastView = { active: false, level: 1, canPay: () => true, ability: () => ARC_BOLT, readyAt: () => 0, stat: () => 0, busy: false };
     expect(validateCast(view, 'Q', 10)).toBe('dead');
   });
 

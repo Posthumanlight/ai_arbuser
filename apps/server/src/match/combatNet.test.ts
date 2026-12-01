@@ -61,7 +61,7 @@ describe('combat over the network', () => {
     expect(focused).toBe(true);
   });
 
-  it('a cast message fires Arc Bolt (mana spent, cooldown synced)', async () => {
+  it('a cast message fires Arc Bolt (cooldown synced, no resource)', async () => {
     const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
@@ -71,7 +71,7 @@ describe('combat over the network', () => {
     await ticks(room, 3);
     const [, hero] = heroOf(room.state, a.sessionId);
     expect(hero.abilityCooldowns!.qReadyAt).toBeGreaterThan(0);
-    expect(hero.mana!.mp).toBeLessThan(300);
+    expect(hero.heroResource).toBeUndefined();
   });
 
   it('a malformed cast is dropped without disconnecting the sender', async () => {

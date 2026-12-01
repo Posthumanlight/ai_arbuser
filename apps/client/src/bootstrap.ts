@@ -74,6 +74,8 @@ declare global {
       ownHealth(): { hp: number; maxHp: number } | null;
       /** Every mirrored unit: id, def, hp and latest server position. */
       units(): { id: string; defId: string; team: string; hp: number; x: number; y: number }[];
+      /** Own Q slot cooldown from the synced `abilityCooldowns` (readyAt/startedAt ticks) and the mirror tick; null before the hero exists. */
+      qCooldown(): { readyAt: number; startedAt: number; tick: number } | null;
       /** Client pixel position of a sim point (for driving clicks in e2e), null if off-camera. */
       screenPos(x: number, y: number): Vec2 | null;
       ownDead(): boolean;
@@ -236,6 +238,10 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
       connected: () => prediction !== null,
       drawCalls: () => renderer.info.render.calls,
       heroStats: () => heroStats,
+      qCooldown: () => {
+        const cd = mirror.ownEntity(sessionId)?.components.abilityCooldowns as { qReadyAt?: number; qStartedAt?: number } | undefined;
+        return cd ? { readyAt: cd.qReadyAt ?? 0, startedAt: cd.qStartedAt ?? 0, tick: mirror.tick } : null;
+      },
       ownHealth: () => {
         const c = mirror.ownEntity(sessionId)?.components;
         const hp = (c?.health as { hp?: number } | undefined)?.hp;
@@ -311,7 +317,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
       const style = styleOf(id, ownTeam);
       styles.set(id, style);
       units.add(id, style);
-      bars.add(id, style, me.components.mana !== undefined);
+      bars.add(id, style, me.components.heroResource !== undefined);
     }
     pendingAdds.length = 0;
     if (ownTeam !== undefined) {
@@ -380,25 +386,26 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     status = `connection failed: ${err instanceof Error ? err.message : String(err)}`;
   }
 
-  /** Bar fills from the mirrored health/mana and the synced maxima. */
+  /** Bar fills from the mirrored health, the hero resource (heroes that declare one) and the synced maxima. */
   const setBars = (id: string, me: MirrorEntity, x: number, y: number): void => {
     const c = me.components;
-    const max = c.unitStats as { maxHp?: number; maxMana?: number } | undefined;
+    const max = c.unitStats as { maxHp?: number } | undefined;
     const hp = (c.health as { hp?: number } | undefined)?.hp;
-    const mp = (c.mana as { mp?: number } | undefined)?.mp;
-    bars.set(id, x, y, barFill(hp, max?.maxHp), barFill(mp, max?.maxMana));
+    const res = c.heroResource as { cur?: number; max?: number } | undefined;
+    bars.set(id, x, y, barFill(hp, max?.maxHp), barFill(res?.cur, res?.max));
   };
 
-  /** Q button state (cooldown sweep, mana), the aim line and the respawn countdown, from the mirror. */
+  /** Q button state (cooldown sweep, resource cost if any), the aim line and the respawn countdown, from the mirror. */
   const updateHud = (): void => {
     const own = mirror.ownEntity(sessionId);
     const c = own?.components;
     const q = ownQ();
     const cd = c?.abilityCooldowns as { qReadyAt?: number; qStartedAt?: number } | undefined;
     const level = (ownProgress() as { level?: number } | undefined)?.level ?? 1;
-    const mp = (c?.mana as { mp?: number } | undefined)?.mp ?? 0;
-    const cost = q?.cost ? evaluateScalar(q.cost, level, () => 0) : 0;
-    abilityButton.setState(cooldownFraction(cd?.qReadyAt ?? 0, cd?.qStartedAt ?? 0, mirror.tick), mp >= cost && c?.dead === undefined);
+    const res = c?.heroResource as { id?: string; cur?: number } | undefined;
+    const cost = q?.cost ? evaluateScalar(q.cost.amount, level, () => 0) : 0;
+    const affordable = !q?.cost || cost <= 0 || (res?.id === q.cost.resource && (res.cur ?? 0) >= cost);
+    abilityButton.setState(cooldownFraction(cd?.qReadyAt ?? 0, cd?.qStartedAt ?? 0, mirror.tick), affordable && c?.dead === undefined);
     const hero = ownHero();
     if (aimDir && hero && q) aim.show(hero.x, hero.y, aimDir.x, aimDir.y, evaluateScalar(q.range, level, () => 0), aimCancel);
     else aim.hide();

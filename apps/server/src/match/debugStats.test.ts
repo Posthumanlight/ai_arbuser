@@ -119,7 +119,6 @@ describe('debug stat play', () => {
     await ticks(room, 1);
     const hero = heroOf(room.state, a.sessionId);
     expect(hero.health!.hp).toBe(180);
-    expect(hero.mana!.mp).toBe(90);
     await ticks(room, 10);
     expect(heroOf(room.state, a.sessionId).health!.hp).toBeGreaterThan(180);
   });

@@ -20,6 +20,7 @@ Flat stats with per-level growth ([ADR 0003](../adr/0003-flat-stats-growth.md)):
 | `moveSpeed` | World units per second |
 | `abilityHaste` | Cooldown reduction: `cd × 100/(100+haste)` |
 | `lifesteal` | % of auto-attack damage healed |
+| `abilityVamp` | % of ability damage healed (chains rooted in an ability) |
 | `damageAmp`, `damageReduction` | % more damage dealt / less damage taken |
 
 ## Levels
@@ -51,9 +52,9 @@ Each hero needs a full ability design (numbers in data) before implementation.
 
 | Name | Title | Role/Class | Range | Fantasy | Kit sketch |
 |---|---|---|---|---|
-| **Innae** | DPS/Bruiser | Melee | Vampire fighter, using her claws and blood magic to tear through the enemies| P: *Ravenous*, the lower HP% character have, the more vampirism from abilities she have. · Q: *Evisceration*, dash to the point, deal damage to all enemies passed· W: *Vivisection*, W cone, cuts Q cooldown per target hit, max limit is 3 targets  · E: *Flay*, empowered autoattack, cuts cooldown on Q · R: *Blood Hunt*, hero becames untargetable, loses collision, damages all in aoe, centered on herself|
+| **Innae** | DPS/Bruiser | Melee | Vampire fighter, using her claws and blood magic to tear through the enemies| P: *Ravenous Hunger*, the lower HP% character have, the more vampirism from abilities she have. · Q: *Evisceration*, dash to the point, deal damage to all enemies passed· W: *Vivisection*, W cone, cuts Q cooldown per target hit, max limit is 3 targets  · E: *Flay*, empowered autoattack, cuts cooldown on Q · R: *Blood Hunt*, hero becames untargetable, loses collision, damages all in aoe, centered on herself|
 
 
 
 ## Changes
-- Heroes don`t use mana, only hero-specific resources, if present.
+- Heroes don`t use mana, only hero-specific resources, if present ([ADR 0014](../adr/0014-no-mana-hero-resources.md)): the stat table has no `maxMana`/`manaRegen`.

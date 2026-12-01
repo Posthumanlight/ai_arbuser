@@ -22,6 +22,7 @@ export const STAT_CLAMPS: Readonly<Record<StatKey, StatClamp>> = {
   moveSpeed: { min: 1.5, max: 9 },
   abilityHaste: OPEN,
   lifesteal: OPEN,
+  abilityVamp: OPEN,
   damageAmp: OPEN,
   damageReduction: { min: 0, max: 0.8 },
 };

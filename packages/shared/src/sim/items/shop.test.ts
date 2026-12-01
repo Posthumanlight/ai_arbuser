@@ -55,15 +55,15 @@ describe('shop: buy and sell', () => {
   it('buy then sell restores the exact final stats; the refund is floor(cost × 0.6)', () => {
     const { t, hero } = rig({ gold: 5000 });
     const before = STAT_KEYS.map((k) => t.sim.stats.get(hero, k));
-    for (const id of ['item.runed-warhammer', 'item.quickened-band', 'item.cinder-codex', 'item.swiftstep-greaves']) buy(t, id);
+    for (const id of ['item.plated-vest', 'item.quickened-band', 'item.cinder-codex', 'item.swiftstep-greaves']) buy(t, id);
     const spent = 5000 - gold(t, hero);
-    expect(spent).toBe(350 + 300 + 1100 + 300);
+    expect(spent).toBe(300 + 300 + 1100 + 300);
     let refunds = 0;
     for (let s = 0; s < 4; s++) {
       const ev = sell(t, s).find((e) => e.type === 'itemSold');
       refunds += ev && ev.type === 'itemSold' ? ev.refund : 0;
     }
-    expect(refunds).toBe(Math.floor(350 * 0.6) + Math.floor(300 * 0.6) + Math.floor(1100 * 0.6) + Math.floor(300 * 0.6));
+    expect(refunds).toBe(Math.floor(300 * 0.6) + Math.floor(300 * 0.6) + Math.floor(1100 * 0.6) + Math.floor(300 * 0.6));
     expect(gold(t, hero)).toBe(5000 - spent + refunds);
     expect(STAT_KEYS.map((k) => t.sim.stats.get(hero, k))).toEqual(before);
     expect(t.sim.world.getOrThrow(hero, Modifiers).list).toHaveLength(0);

@@ -15,7 +15,7 @@ describe('shopView', () => {
     expect(card(empty(), 0, 'item.runed-warhammer')).toMatchObject({ name: 'Runed Warhammer', cost: 350, price: 350 });
   });
 
-  it('the effective price uses the shared recipe rule: 450 with both Codex components', () => {
+  it('the effective price uses the shared recipe rule: 400 with both Codex components', () => {
     const s = empty();
     s[0] = 'item.runed-warhammer';
     s[1] = 'item.vital-crystal';

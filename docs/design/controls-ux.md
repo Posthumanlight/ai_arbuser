@@ -40,7 +40,7 @@
 
 - Touch targets are at least 44 px. Ability buttons are about 64 px, the ultimate about 80 px.
 - Safe-area insets are respected. Portrait shows a "rotate your device" prompt.
-- Cooldowns are shown as a radial sweep plus seconds. Out-of-mana is greyed out with a blue tint.
+- Cooldowns are shown as a radial sweep plus seconds. A cast whose hero-resource cost (ADR 0014) cannot be paid is greyed out with a tint; most heroes have no resource.
 
 **Lobby and match HUD (M6, Preact):**
 - **Lobby:** 4 team columns of 3 slots (≥ 44 px). Tap a free slot to take it (yours is highlighted); the host sees **Start match**.

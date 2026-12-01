@@ -1,6 +1,8 @@
 import type { EntityId, World } from '../../../ecs';
 import type { System } from '../../context';
-import { Collider, Motion, PathState, Position } from '../../components/core';
+import type { ZoneId } from '../../../data/maps/types';
+import { Collider, Motion, PathState, Position, Team, Zone, type TeamId } from '../../components/core';
+import { canFollow } from '../../targeting/canInteract';
 
 /**
  * Keeps every `follow` goal pointed at a live destination: a claimed engagement slot around the target,
@@ -9,6 +11,14 @@ import { Collider, Motion, PathState, Position } from '../../components/core';
  */
 export function createEngagementSlotSystem(): System {
   let current: World | null = null;
+  // Scratch seeker for canFollow, refilled per follower.
+  const seeker: { self: EntityId | null; team: TeamId; zone: ZoneId } = { self: null, team: 'enemies', zone: 'arena' };
+  const seekerFor = (world: World, e: EntityId): typeof seeker => {
+    seeker.self = e;
+    seeker.team = world.getOrThrow(e, Team).team;
+    seeker.zone = world.getOrThrow(e, Zone).zone;
+    return seeker;
+  };
   const stillFollows = (attacker: EntityId, target: EntityId): boolean => {
     const goal = current?.get(attacker, Motion)?.goal;
     return goal?.kind === 'follow' && goal.target === target;
@@ -25,8 +35,9 @@ export function createEngagementSlotSystem(): System {
         const goal = m.goal;
         if (goal?.kind !== 'follow') continue;
         const tp = world.get(goal.target, Position);
-        if (!tp) {
-          // Target gone: the unit stands down until its brain gives a new order.
+        if (!tp || !canFollow(ctx.services.targets, seekerFor(world, e), goal.target)) {
+          // Target gone, dead, untargetable or out of the zone: the unit stands down until its brain (or player)
+          // gives a new order; AutoAttack drops the target in this tick's combat phase and may auto-acquire.
           m.goal = null;
           m.vx = 0;
           m.vy = 0;

@@ -10,7 +10,11 @@
 > - Timed statuses never land on a unit killed earlier in the same phase (`isAliveNow`: `Dying` is deferred until the phase flushes); permanent ones (item passives) may be applied to a dead hero.
 > - Hero death removes timed statuses; permanent ones stay. Despawning a unit (`despawnUnit`) removes all of them, releasing modifiers and trigger subscriptions.
 >
-> Not synced yet (no icons). *Planned:* `stack`/`onMaxStacks`, CC tags and `CcFlags`, dispel, Scalar modifiers, `onApply`/`onExpire`/`onRemove`.
+> **Status (M7):**
+> - **Dynamic modifiers:** a modifier `value` may be a `Scalar`; see [Dynamic modifiers](#dynamic-modifiers).
+> - **Tags:** `untargetable` and `phasing`, folded into the synced `CcFlags { targetable, phasing }` by `CcFlagsSystem` (phase `status`, after `StatusTickSystem`); see [Crowd-control tags](#crowd-control-tags).
+>
+> Statuses themselves are not synced yet (no icons); `CcFlags` is. *Planned:* `stack`/`onMaxStacks`, the other CC tags and flags, dispel, `onApply`/`onExpire`/`onRemove`.
 
 ## Purpose
 One mechanism for everything that lasts over time on a unit:
@@ -92,6 +96,21 @@ type StatusTag = 'stun' | 'root' | 'silence' | 'disarm' | 'taunt' | 'slow'
 - `taunt`: the AI brain/intent system forces an `attack` on the status `source`. Player heroes get their intents overridden while taunted.
 - `ccImmune` (bosses, `unstoppable`): `applyStatus` **rejects** statuses tagged `stun | root | taunt`, and halves `slow` magnitudes (*draft*).
 
+### As built (M7)
+- `StatusTag = 'untargetable' | 'phasing'` (`STATUS_TAGS`; the registry rejects unknown tags). `CcFlags` (`sim/status/ccFlags.ts`) is `{ targetable, phasing }`, synced as two bools on every unit. Defaults: targetable, not phasing.
+- `CcFlagsSystem` runs in phase `status` right after `StatusTickSystem` and folds every unit's held tags (a table mapped over `StatusTag`, so a tag without a fold does not compile). A status applied in `effects` therefore shows in the flags from the next tick's `status` phase; an expiry shows in the same tick.
+- **Readers (one each):**
+  - `targetable` → `canInteract`, through `TargetEnv.targetable(e)` (server: `worldTargetEnv`; client: `mirrorTargetEnv` over the synced flags). An untargetable unit is in no one else's selection: circle, cone, line, first-on-ray (projectiles fly past it), auto-acquire, attack orders, and creep brains (dropped on their next think). Auto-attackers drop it as a target the tick after the flag folds. A chase (`follow` goal) on it ends in the movement phase of that tick, before steering: `EngagementSlotSystem` keeps a follow only while `canFollow` (`canInteract` with any team) holds, and the client predictor ends its predicted chase on the same rule, so both stop in the same tick. The flow field does not lead creeps to an untargetable hero. Statuses already on the unit keep ticking (DoTs land), and the unit's own `self` effects still reach it.
+  - `phasing` → collision: `worldEnv.neighbours` (and the client's `clientEnv`) skip phasing units, and a phasing unit sees no neighbours, so it ignores units both ways. Pillars and the zone edge still block it. The occupancy grid skips its footprint, and its own path plans ignore crowds. `CcFlagsSystem` also counts phasing units (`services.ccCounts.phasing`); while it is 0, `worldEnv` and the occupancy stamp skip the per-unit phasing lookups.
+- **Phasing that ends inside others** (expiry or removal): in the same `CcFlagsSystem` run, only the formerly phasing unit moves, to the nearest free spot (`findFreeSpot`; ADR 0009: the mover only, nobody is pushed). A unit that dies while phasing is inactive (no collision) and is placed on a free spot when it revives.
+
+## Dynamic modifiers
+A status modifier `value` is a number or a `Scalar` (M7). A Scalar value is evaluated with the applier's level and stat snapshot (`inst.ctx`) plus the **holder's** HP state through `selfRatios: { hpFrac?, missingHpFrac? }`. Example: P *Ravenous*, `abilityVamp = { base: 0.10, selfRatios: { missingHpFrac: 0.30 } }`.
+- `StatusService.apply` evaluates it once (no `Health` yet, as for a passive applied at spawn, counts as full HP) and caches the HP fraction on the instance (`lastHpFrac`; `null` for instances without dynamic modifiers).
+- `StatusTickSystem` calls `StatusService.refreshDynamic(holder)` for every active holder after pulses and expiry. Only instances whose cached fraction differs from the current one are re-evaluated, via `StatService.replaceModifier` (same source `status:<instanceId>:<statusId>`, same stat and op; the unit is marked dirty only when the value changes). A refresh re-evaluates with the new applier's snapshot.
+- Timing: HP lost in tick N's `effects` is re-evaluated in tick N+1's `status` phase and lands in the finals in N+1's `stats` phase; damage-time reads lag by at most that.
+- The registry allows `selfRatios` only in status modifiers, and each (stat, op) at most once per status (it keys the replacement).
+
 ## Algorithm
 - **Apply** (`EffectApi.applyStatus`, phase `effects`):
   1. ccImmune check, then duration (Scalar at the source's level).
@@ -110,10 +129,11 @@ type StatusTag = 'stun' | 'root' | 'silence' | 'disarm' | 'taunt' | 'slow'
 Emits `statusApplied`, `statusRemoved` (non-hidden only).
 
 ## Extension points
-- **New tag:** add it to `StatusTag` and to the `CcFlagsSystem` table if it affects a flag.
+- **New tag:** add it to `STATUS_TAGS` and to the fold table in `ccFlags.ts` (a compile error until it is there); a new flag also goes into `CcFlags` and its one reader.
 - **New stacking policy:** add it to the union plus a branch in `applyStatusInstance` (exhaustive).
 
 ## Tests
+- *As built (M7, `status/flags.test.ts`):* a dynamic vamp modifier is 0.10 / 0.25 / 0.40 at 100% / 50% / 0% HP; an untargetable unit is not selected by circle, cone, line or first-on-ray, not auto-acquired, ignored as an attack order and dropped by a creep brain on its next think (re-acquired once targetable); a phasing hero walks through a ring of creeps and still stops at a pillar, and others walk through it; phasing that expires inside a crowd leaves no overlap after that tick with only the phaser moved; death while phasing clears the flags and the revive lands on a free spot; flags clear on expiry.
 - Each stacking policy, including `perSource`.
 - Stun → no move, no attack, no cast. Root → can cast. Silence → can attack.
 - A boss rejects stun and gets a halved slow.

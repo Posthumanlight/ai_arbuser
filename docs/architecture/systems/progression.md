@@ -63,14 +63,14 @@ interface RewardService {
 **Team level-up** (inside `grantTeamXp`):
 - Loop while `xp ≥ xpToNext(level)`: subtract, `level++`.
 - Then mark **every hero's** `Stats.dirty` (base = def base + growth × (level − 1)) and emit `teamLevelUp { level }`.
-- HP and mana increase by the max-stat delta (the stats rule).
+- HP increases by the max-stat delta (the stats rule).
 - Abilities need no action: their `Scalar`s read the level when evaluated ([abilities](abilities.md#scaling-and-unlocks)).
 
 **Round, boss and PvP rewards:** the match director calls `RewardService` at the right moment ([match-director](match-director.md)). Round-clear gold goes to every hero of the team that cleared, including dead and disconnected ones; a wiped or timed-out team gets none. PvP fights give gold (per hero) and team score, no XP.
 
 **Death and revive:**
 - When a hero dies during a wave, `DeathSystem` adds `Dead` with no timer. The hero stays dead for the rest of the wave.
-- `prep.enter` ([match-director](match-director.md)) removes all `Dead`, restores full HP and mana, teleports heroes to the team spawn and emits `unitRespawned`.
+- `prep.enter` ([match-director](match-director.md)) removes all `Dead`, restores full HP, teleports heroes to the team spawn and emits `unitRespawned`.
 - A wipe check happens in the wave phase.
 
 ## Events

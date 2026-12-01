@@ -1,4 +1,5 @@
 import { NeighbourFill, type ArenaMapDef, type MovementEnv, type NeighbourBuf, type Vec2, type ZoneId, type ZoneShape } from '@arena/shared';
+import { mirrorPhasing } from './mirrorTargetEnv';
 import type { MirrorEntity, StateMirror } from './StateMirror';
 
 /**
@@ -20,7 +21,7 @@ export function createClientEnv(mirror: StateMirror, map: ArenaMapDef): Movement
   let out: NeighbourBuf | null = null;
 
   const visit = (e: MirrorEntity): void => {
-    if (e.eid === qSelf) return;
+    if (e.eid === qSelf || mirrorPhasing(e.components)) return;
     if ((e.components.zone as { zone?: string } | undefined)?.zone !== qZone) return;
     const p = e.components.position as { x?: number; y?: number } | undefined;
     if (!p || typeof p.x !== 'number' || typeof p.y !== 'number') return;
@@ -51,7 +52,8 @@ export function createClientEnv(mirror: StateMirror, map: ArenaMapDef): Movement
       qSelf = self;
       out = buf;
       fill.begin(buf, x, y);
-      mirror.entities.forEach(visit);
+      // Phasing (synced CcFlags) ignores unit collision both ways, as on the server's worldEnv.
+      if (!mirrorPhasing(mirror.entities.get(String(self))?.components)) mirror.entities.forEach(visit);
       fill.end();
       out = null;
     },

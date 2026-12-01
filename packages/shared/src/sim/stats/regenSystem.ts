@@ -1,7 +1,7 @@
 import type { System } from '../context';
-import { Health, Mana } from '../components/core';
+import { Health } from '../components/core';
 
-/** Phase `stats`, after recompute: hp/mp regenerate per second, never above their max. */
+/** Phase `stats`, after recompute: hp and the hero resource (if any) regenerate per second, never above their max. */
 export function createRegenSystem(): System {
   return {
     name: 'RegenSystem',
@@ -13,11 +13,7 @@ export function createRegenSystem(): System {
         const max = stats.get(e, 'maxHp');
         if (h.hp < max) h.hp = Math.min(max, h.hp + stats.get(e, 'hpRegen') * ctx.dt);
       }
-      for (const e of world.query(Mana).entities) {
-        const m = world.getOrThrow(e, Mana);
-        const max = stats.get(e, 'maxMana');
-        if (m.mp < max) m.mp = Math.min(max, m.mp + stats.get(e, 'manaRegen') * ctx.dt);
-      }
+      ctx.services.resources.regen(ctx.dt);
     },
   };
 }

@@ -95,7 +95,7 @@ describe('StatService', () => {
   it('UnitStats mirrors finals', () => {
     const t = createTestWorld();
     const hero = t.spawn({ x: 0, y: 0 });
-    expect(t.sim.world.get(hero, UnitStats)).toEqual({ maxHp: 600, maxMana: 300, moveSpeed: 5, attackRange: 1.5 });
+    expect(t.sim.world.get(hero, UnitStats)).toEqual({ maxHp: 600, moveSpeed: 5, attackRange: 1.5 });
   });
 
   it('same inputs give the same hash; a modifier changes it', () => {
@@ -109,5 +109,21 @@ describe('StatService', () => {
     };
     expect(run(false)).toBe(run(false));
     expect(run(true)).not.toBe(run(false));
+  });
+});
+
+describe('StatService.replaceModifier', () => {
+  it('replaces the value of the (source, stat, op) modifier in place, or adds it', () => {
+    const t = createTestWorld();
+    const hero = t.spawn({ x: 0, y: 0 });
+    t.sim.stats.addModifier(hero, haste(1));
+    t.sim.stats.replaceModifier(hero, { stat: 'abilityVamp', op: 'flat', value: 0.1, source: 'status:1:x' });
+    t.step();
+    expect(t.sim.stats.get(hero, 'abilityVamp')).toBeCloseTo(0.1, 6);
+    t.sim.stats.replaceModifier(hero, { stat: 'abilityVamp', op: 'flat', value: 0.3, source: 'status:1:x' });
+    t.step();
+    expect(t.sim.stats.get(hero, 'abilityVamp')).toBeCloseTo(0.3, 6);
+    expect(t.sim.stats.modifiers(hero).map((m) => m.source).sort()).toEqual(['haste:1', 'status:1:x']);
+    expect(t.sim.stats.removeBySource(hero, 'status:1:x')).toBe(1);
   });
 });

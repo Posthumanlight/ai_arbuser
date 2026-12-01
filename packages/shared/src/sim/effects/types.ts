@@ -1,5 +1,6 @@
 import type { DamageType } from '../../data/combat';
 import type { Scalar } from '../../data/scalar';
+import type { AbilitySlot } from '../abilities/types';
 import type { TargetFilter, TargetSelector } from '../targeting/types';
 
 /** Effect `damage`: one hit through DamageService. `isAttack` enables crits (auto-attacks). */
@@ -8,6 +9,13 @@ export interface DamageEffect {
   readonly amount: Scalar;
   readonly damageType: DamageType;
   readonly isAttack?: boolean;
+}
+
+/** Effect `heal`: restore HP (through HealService) to `ctx.target` (default) or `ctx.source`. */
+export interface HealEffect {
+  readonly type: 'heal';
+  readonly amount: Scalar;
+  readonly to?: 'target' | 'source';
 }
 
 /** Effect `spawnProjectile`: a straight skillshot that runs `onHit` on the first unit passing `filter`. */
@@ -29,7 +37,7 @@ export interface ApplyStatusEffect {
 }
 
 /** What started an effect chain step: an ability, an auto-attack, a trigger, a status pulse or a held item. */
-export type OriginKind = 'ability' | 'attack' | 'trigger' | 'status' | 'item';
+export type OriginKind = 'ability' | 'attack' | 'trigger' | 'status' | 'item' | 'vamp';
 
 /** Effect `select`: run `effects` once per selected unit (with that unit as the target). */
 export interface SelectEffect {
@@ -39,7 +47,54 @@ export interface SelectEffect {
 }
 
 /**
- * Every gameplay action is data (ADR 0005). M4 implements this subset; statuses, areas and motion
- * arrive as new union members plus handlers (the handler registry is exhaustively typed).
+ * Effect `reduceCooldown`: the slot's cooldown on `ctx.source` ends `seconds` sooner, never before now
+ * (`readyAt = max(now, readyAt − ticks)`); a slot that is already ready is left alone.
  */
-export type EffectDef = DamageEffect | SpawnProjectileEffect | SelectEffect | ApplyStatusEffect;
+export interface ReduceCooldownEffect {
+  readonly type: 'reduceCooldown';
+  readonly slot: AbilitySlot;
+  readonly seconds: number;
+}
+
+/** Effect `removeStatus`: removes one instance of `status` from `ctx.target` (default) or `ctx.source` (consumes it). */
+export interface RemoveStatusEffect {
+  readonly type: 'removeStatus';
+  readonly status: string;
+  readonly to?: 'target' | 'source';
+}
+
+/** Effect `resetAttack`: the source's swing in progress ends and its next swing may start at once. */
+export interface ResetAttackEffect {
+  readonly type: 'resetAttack';
+}
+
+/**
+ * Effect `dash`: forced motion of `ctx.source` toward `ctx.point`, clamped to `range`, at `speed` units/s
+ * (movement.md, forced motion). Pillars and the zone edge stop it; units do not (a dashing unit is phasing).
+ * Every unit passing `filter` whose body the swept path touches runs `onPass` once, as the target. `width`
+ * is the full width of the swept rectangle (the `line` shape's width): a unit is touched when its body
+ * overlaps it.
+ */
+export interface DashEffect {
+  readonly type: 'dash';
+  readonly range: Scalar;
+  readonly speed: number;
+  readonly width: number;
+  readonly filter: TargetFilter;
+  readonly onPass: readonly EffectDef[];
+}
+
+/**
+ * Every gameplay action is data (ADR 0005). Areas and other motion kinds arrive as new union members plus
+ * handlers (the handler registry is exhaustively typed).
+ */
+export type EffectDef =
+  | DamageEffect
+  | HealEffect
+  | SpawnProjectileEffect
+  | SelectEffect
+  | ApplyStatusEffect
+  | ReduceCooldownEffect
+  | RemoveStatusEffect
+  | ResetAttackEffect
+  | DashEffect;

@@ -17,7 +17,7 @@ const ACTIONS: readonly Action[] = [
   { key: 'm', label: 'M', title: 'Surge: moveSpeed %mul ×1.2', send: preset('surge') },
   { key: 'k', label: 'K', title: 'Slow: moveSpeed %mul ×0.7', send: preset('slow') },
   { key: 'n', label: 'N', title: 'Clear debug modifiers', send: (s) => s.send(DEBUG_MSG.clearModifiers, {}) },
-  { key: 'u', label: 'U', title: 'Hurt: hp and mana to 30%', send: (s) => s.send(DEBUG_MSG.hurt, {}) },
+  { key: 'u', label: 'U', title: 'Hurt: hp to 30%', send: (s) => s.send(DEBUG_MSG.hurt, {}) },
   { key: 'o', label: 'O', title: `Gold +${ECONOMY.debugGold}`, send: (s) => s.send(DEBUG_MSG.gold, {}) },
   { key: 'p', label: 'P', title: 'Skip the match phase', send: (s) => s.send(DEBUG_MSG.skipPhase, {}) },
 ];

@@ -9,14 +9,16 @@ import { ABILITY_DEFS } from './abilities';
 import { ECONOMY } from './economy';
 import { ITEM_DEFS } from './items';
 import type { ItemDef } from './items/types';
+import { RESOURCE_DEFS } from './resources';
+import type { ResourceDef } from './resources/types';
 import { STATUS_DEFS } from './statuses';
-import type { StatusDef } from './statuses/types';
+import { STATUS_TAGS, type StatusDef, type StatusModifierDef } from './statuses/types';
 import { TRIGGER_TYPES } from '../sim/triggers/types';
 import { INVENTORY_SYNC_FIELDS } from '../sim/items/inventory';
 import { POS_SYNC_RANGE } from '../net/sync';
 import { shapeBounds, shapesOverlap } from './maps/shapes';
 import type { RoundDef } from './rounds';
-import { isDecreasing, type Scalar } from './scalar';
+import { isDecreasing, SELF_RATIO_KEYS, type Scalar } from './scalar';
 import { STAT_CLAMPS } from './stats';
 
 const KNOWN_STATS: ReadonlySet<string> = new Set(STAT_KEYS);
@@ -40,11 +42,14 @@ function validateStats(u: UnitDef, errors: string[]): void {
 }
 
 const TRIGGERS: ReadonlySet<string> = new Set(TRIGGER_TYPES);
+const TAGS: ReadonlySet<string> = new Set(STATUS_TAGS);
+const SELF_RATIOS: ReadonlySet<string> = new Set(SELF_RATIO_KEYS);
 
 /** Shared state of one validation pass: collected errors and the known status ids (for applyStatus). */
 interface Check {
   readonly errors: string[];
   readonly statusIds: ReadonlySet<string>;
+  readonly resourceIds: ReadonlySet<string>;
 }
 
 function validateRatios(where: string, field: string, r: Partial<Record<string, number>> | undefined, errors: string[]): void {
@@ -57,13 +62,21 @@ function validateRatios(where: string, field: string, r: Partial<Record<string, 
 
 /**
  * A Scalar uses known stats and finite numbers, and a decreasing one sets `min` (levels are uncapped).
- * `targetRatios` need a target, so only damage amounts may use them (`allowTarget`).
+ * `targetRatios` need a target, so only damage amounts may use them (`allow: 'target'`); `selfRatios` need a
+ * status holder, so only status modifiers may use them (`allow: 'self'`).
  */
-function validateScalar(where: string, s: Scalar, errors: string[], allowTarget = false): void {
+function validateScalar(where: string, s: Scalar, errors: string[], allow?: 'target' | 'self'): void {
   for (const v of [s.base, s.perLevel, s.min, s.max]) if (v !== undefined && !Number.isFinite(v)) errors.push(`${where}: scalar value is not finite`);
   validateRatios(where, 'ratios', s.ratios, errors);
   validateRatios(where, 'targetRatios', s.targetRatios, errors);
-  if (s.targetRatios && !allowTarget) errors.push(`${where}: targetRatios are only allowed in damage amounts`);
+  if (s.targetRatios && allow !== 'target') errors.push(`${where}: targetRatios are only allowed in damage amounts`);
+  if (s.selfRatios) {
+    if (allow !== 'self') errors.push(`${where}: selfRatios are only allowed in status modifiers`);
+    for (const [k, v] of Object.entries(s.selfRatios)) {
+      if (!SELF_RATIOS.has(k)) errors.push(`${where}: unknown self ratio '${k}'`);
+      else if (!Number.isFinite(v)) errors.push(`${where}: scalar selfRatios ${k} is not finite`);
+    }
+  }
   if (isDecreasing(s) && s.min === undefined) errors.push(`${where}: a decreasing scalar needs a min`);
 }
 
@@ -80,7 +93,10 @@ function validateEffects(where: string, effects: readonly EffectDef[], c: Check)
     const at = `${where}.effects[${i}]`;
     switch (e.type) {
       case 'damage':
-        validateScalar(`${at}.amount`, e.amount, errors, true);
+        validateScalar(`${at}.amount`, e.amount, errors, 'target');
+        break;
+      case 'heal':
+        validateScalar(`${at}.amount`, e.amount, errors);
         break;
       case 'spawnProjectile':
         if (!(e.speed > 0 && e.radius > 0)) errors.push(`${at}: projectile speed and radius must be positive`);
@@ -106,16 +122,29 @@ function validateAbility(a: AbilityDef, c: Check): void {
   const errors = c.errors;
   validateScalar(`${a.id}.range`, a.range, errors);
   validateScalar(`${a.id}.cooldown`, a.cooldown, errors);
-  if (a.cost) validateScalar(`${a.id}.cost`, a.cost, errors);
+  if (a.cost) {
+    validateScalar(`${a.id}.cost`, a.cost.amount, errors);
+    if (!c.resourceIds.has(a.cost.resource)) errors.push(`${a.id}: cost names unknown resource '${a.cost.resource}'`);
+  }
   if (a.castTime !== undefined && !(a.castTime >= 0)) errors.push(`${a.id}: castTime must be ≥ 0`);
   if (a.targeting.kind === 'unit') errors.push(`${a.id}: unit targeting is not supported yet (M4: none, direction, point)`);
   validateEffects(a.id, a.effects, c);
 }
 
-function validateModifiers(where: string, mods: StatusDef['modifiers'], errors: string[]): void {
+/**
+ * Item and status modifiers: known stats, each (stat, op) once (a dynamic one is replaced by that key).
+ * Only statuses may give a Scalar value (it reads the holder's HP state).
+ */
+function validateModifiers(where: string, mods: readonly StatusModifierDef[] | undefined, errors: string[]): void {
+  const seen = new Set<string>();
   for (const m of mods ?? []) {
     if (!KNOWN_STATS.has(m.stat)) errors.push(`${where}: unknown stat '${m.stat}' in modifiers`);
-    else if (!Number.isFinite(m.value)) errors.push(`${where}: modifier ${m.stat} is not finite`);
+    else if (typeof m.value === 'number') {
+      if (!Number.isFinite(m.value)) errors.push(`${where}: modifier ${m.stat} is not finite`);
+    } else validateScalar(`${where}.modifiers.${m.stat}`, m.value, errors, 'self');
+    const key = `${m.stat}/${m.op}`;
+    if (seen.has(key)) errors.push(`${where}: modifier ${m.stat} (${m.op}) is listed twice`);
+    seen.add(key);
   }
 }
 
@@ -124,6 +153,7 @@ function validateStatus(s: StatusDef, c: Check): void {
   if (!s.name) errors.push(`${s.id}: status needs a name`);
   if (!s.permanent && !(s.duration !== undefined && Number.isFinite(s.duration) && s.duration > 0)) errors.push(`${s.id}: a timed status needs a positive duration`);
   validateModifiers(s.id, s.modifiers, errors);
+  for (const tag of s.tags ?? []) if (!TAGS.has(tag)) errors.push(`${s.id}: unknown tag '${String(tag)}'`);
   if (s.periodic) {
     if (!(Number.isFinite(s.periodic.interval) && s.periodic.interval > 0)) errors.push(`${s.id}: periodic interval must be > 0`);
     validateEffects(`${s.id}.periodic`, s.periodic.effects, c);
@@ -234,6 +264,7 @@ export interface DataRegistry {
   items(): readonly ItemDef[];
   status(id: string): StatusDef;
   statuses(): readonly StatusDef[];
+  resources(): readonly ResourceDef[];
   /** The match round table; empty for sandbox and unit-test registries. */
   rounds(): readonly RoundDef[];
   map(): ArenaMapDef;
@@ -246,6 +277,8 @@ export function buildRegistry(raw: {
   abilities?: readonly AbilityDef[];
   items?: readonly ItemDef[];
   statuses?: readonly StatusDef[];
+  /** Hero resource kinds (ADR 0014). Omitted: RESOURCE_DEFS. */
+  resources?: readonly ResourceDef[];
   /** Match rounds (server matches pass ROUNDS). Omitted: none (sandbox). */
   rounds?: readonly RoundDef[];
 }): DataRegistry {
@@ -258,7 +291,13 @@ export function buildRegistry(raw: {
     if (statusById.has(s.id)) errors.push(`${s.id}: duplicate status id`);
     statusById.set(s.id, s);
   }
-  const check: Check = { errors, statusIds: new Set(statusById.keys()) };
+  const resources = raw.resources ?? RESOURCE_DEFS;
+  const resourceIds = new Set<string>();
+  for (const r of resources) {
+    if (resourceIds.has(r.id)) errors.push(`${r.id}: duplicate resource id`);
+    resourceIds.add(r.id);
+  }
+  const check: Check = { errors, statusIds: new Set(statusById.keys()), resourceIds };
   for (const s of statuses) validateStatus(s, check);
   const itemById = validateItems(items, statusById, errors);
   if (ECONOMY.inventorySlots > INVENTORY_SYNC_FIELDS) errors.push(`economy: inventorySlots ${ECONOMY.inventorySlots} exceeds the ${INVENTORY_SYNC_FIELDS} synced Inventory fields`);
@@ -279,6 +318,15 @@ export function buildRegistry(raw: {
     if (u.attack && !(u.attack.windupFrac > 0 && u.attack.windupFrac < 1)) errors.push(`${u.id}: attack windupFrac must be in (0, 1)`);
     for (const [slot, id] of Object.entries(u.abilities ?? {})) {
       if (id !== undefined && !abilityById.has(id)) errors.push(`${u.id}: unknown ability '${id}' in slot ${slot}`);
+    }
+    if (u.resource) {
+      if (!resourceIds.has(u.resource.id)) errors.push(`${u.id}: unknown resource '${u.resource.id}'`);
+      validateScalar(`${u.id}.resource.max`, u.resource.max, errors);
+      if (u.resource.regen) validateScalar(`${u.id}.resource.regen`, u.resource.regen, errors);
+    }
+    for (const [slot, id] of Object.entries(u.abilities ?? {})) {
+      const cost = id === undefined ? undefined : abilityById.get(id)?.cost;
+      if (cost && cost.resource !== u.resource?.id) errors.push(`${u.id}: ability '${id}' in slot ${slot} costs resource '${cost.resource}' the unit does not declare`);
     }
     if (u.bounty && !(u.bounty.xp >= 0)) errors.push(`${u.id}: bounty xp must be ≥ 0`);
     if (u.bounty?.gold !== undefined && !(Number.isInteger(u.bounty.gold) && u.bounty.gold >= 0)) errors.push(`${u.id}: bounty gold must be a non-negative integer`);
@@ -329,6 +377,7 @@ export function buildRegistry(raw: {
       return s;
     },
     statuses: () => statuses,
+    resources: () => resources,
     rounds: () => rounds,
     map: () => raw.map,
   };

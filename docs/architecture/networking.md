@@ -63,7 +63,7 @@ Server → one client: `shop:rejected` (`SERVER_MSG.shopRejected`, `{ reason }`:
 | `debug:modifier` | `{ preset }` | One more stack of `haste` / `surge` / `slow` (`DEBUG_MOD_PRESETS`) on the sender's hero, at most 5 per preset. An invalid preset is dropped (`droppedMessages`) |
 | `debug:clearModifiers` | `{}` | Removes every debug modifier from the sender's hero |
 | `debug:spawnPosts` | `{}` | Two still, harmless training posts 4 and 6 units east of the sender's hero (deterministic e2e targets) |
-| `debug:hurt` | `{}` | Sender's hero hp and mana to 30% of max (dev-only direct write) |
+| `debug:hurt` | `{}` | Sender's hero hp to 30% of max (dev-only direct write) |
 | `debug:gold` | `{}` | Grants `ECONOMY.debugGold` (500) to the sender's hero through `RewardService` |
 
 Server → client debug: `debug:stats` (movement ms, step ms; every 500 ms to everyone in debug mode), `debug:heroStats` (`HeroStatsData`: the receiver's own hero's finals, moveSpeed breakdown, modifiers by source, held statuses and its last `HERO_TRACE_LIMIT` (5) traced hits `<trace> → #<target> <amount>`; every 500 ms, each client only its own) and `debug:vizData`. They are parsed by hand, because Colyseus `validate()` disconnects the sender on an invalid payload.
@@ -87,7 +87,7 @@ export const AbilitySet = defineComponent<AbilitySetData>('abilities', {
 |---|---|---|
 | `pos16` | 16-bit quantized over ±64 units (`t.quantized`) | Positions |
 | `angle8` | uint8 (256 steps) | Facing |
-| `u8` / `u16` / `u32` | Integers, values rounded | `u32` for HP, mana, gold, ticks, XP (uncapped growth); `u8`/`u16` only for bounded values |
+| `u8` / `u16` / `u32` | Integers, values rounded | `u32` for HP, gold, ticks, XP (uncapped growth); `u8`/`u16` only for bounded values |
 | `str` | String id | Def ids, visual ids |
 | custom codec | Registered encoder/decoder pair | Ability slots, status lists |
 
@@ -108,7 +108,7 @@ Lobby messages (client → server, hand-parsed):
 Server → all: `lobby:state { slots, host, phase }` on every change; slots hold session ids, '' = free. The match also starts by itself when all 12 slots are taken. Dev: `debug:skipPhase`.
 
 ### Synced components (M3–M5)
-`position`, `facing`, `collider`, `zone`, `owner`, `unitKind`, `visual`, `team`, plus `unitStats` (`maxHp` u32, `maxMana` u32, `moveSpeed` f32), `health` (`hp` u32), `mana` (`mp` u32) and `teamProgress` (`xp`, `level`, `xpToNext` u32, on the match singleton only). M4 adds `unitStats.attackRange` (f32), `dead` (`respawnAt` u32), `abilityCooldowns` (`qId`, `qReadyAt`, `qStartedAt`) and `projectileView` (`radius` f32, projectiles only). M5 adds `wallet` (`gold` u32, heroes) and `inventory` (`s0`..`s5` strings, '' = empty; the registry checks `ECONOMY.inventorySlots` fits). Statuses are not synced yet. The list lives in `sim/components/synced.ts`. Clients treat an entity as a unit only when it has a `unitKind` (projectiles and the match singleton have none).
+`position`, `facing`, `collider`, `zone`, `owner`, `unitKind`, `visual`, `team`, plus `unitStats` (`maxHp` u32, `moveSpeed` f32), `health` (`hp` u32), `heroResource` (`id` str, `cur` u16, `max` u16; only heroes that declare one, ADR 0014) and `teamProgress` (`xp`, `level`, `xpToNext` u32, on the match singleton only). M4 adds `unitStats.attackRange` (f32), `dead` (`respawnAt` u32), `abilityCooldowns` (`qId`, `qReadyAt`, `qStartedAt`) and `projectileView` (`radius` f32, projectiles only). M5 adds `wallet` (`gold` u32, heroes) and `inventory` (`s0`..`s5` strings, '' = empty; the registry checks `ECONOMY.inventorySlots` fits). M7 adds `ccFlags` (`targetable`, `phasing` bool, every unit): the client's `mirrorTargetEnv` (target assist, `pickUnit`, the predicted attack target) and `clientEnv` (prediction collision) read it, so they follow the server's `canInteract` and phasing rules. Statuses themselves are not synced yet. The list lives in `sim/components/synced.ts`. Clients treat an entity as a unit only when it has a `unitKind` (projectiles and the match singleton have none).
 
 ### Adapter responsibilities
 1. **At startup:** iterate the registered components that have `sync`, and build one Schema class per component plus `NetEntity` (a map of optional component children) and `MatchState { entities: MapSchema<NetEntity>; players: MapSchema<PlayerInfo>; match: MatchInfo }`. If runtime Schema creation isn't supported, generate the Schema source from the specs at build time (same specs, so still DRY).

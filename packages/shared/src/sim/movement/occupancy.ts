@@ -1,6 +1,7 @@
 import type { EntityId, World } from '../../ecs';
 import { Collider, Motion, Position } from '../components/core';
 import { isActive } from '../combat/life';
+import { isPhasing } from '../status/ccFlags';
 import type { NavGrid } from './navGrid';
 
 /** Engine tuning for path planning (not game balance). Draft values. */
@@ -31,7 +32,8 @@ export class OccupancyGrid {
     this.ownerCost = new Uint8Array(n * OCC_OWNERS_PER_CELL);
   }
 
-  stamp(world: World): void {
+  /** `anyPhasing`: some unit may be phasing (CcFlagsSystem's count); false skips the per-unit phasing lookup. */
+  stamp(world: World, anyPhasing = true): void {
     const { total, ownerCount, dirty } = this;
     for (let i = 0; i < dirty.length; i++) {
       const c = dirty[i]!;
@@ -43,7 +45,7 @@ export class OccupancyGrid {
     const g = this.grid;
     const cs = g.cellSize;
     for (const e of world.query(Position, Collider, Motion).entities) {
-      if (!isActive(world, e)) continue;
+      if (!isActive(world, e) || (anyPhasing && isPhasing(world, e))) continue; // a phasing unit blocks no one, so it costs no one
       const p = world.getOrThrow(e, Position);
       // Inflated by the planning agent's radius: a cell centre inside this disc is a spot the agent cannot stand on.
       const r = world.getOrThrow(e, Collider).radius + g.clearance;

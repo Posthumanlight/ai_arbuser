@@ -7,7 +7,7 @@ const num = (v: number): string => (Number.isInteger(v) ? String(v) : v.toFixed(
 const signed = (v: number): string => (v < 0 ? `${v}` : `+${v}`);
 
 /**
- * Dev stat panel text: team level, hp/mana, the moveSpeed formula with its parts
+ * Dev stat panel text: team level, hp, the moveSpeed formula with its parts
  * (base + Σflat) × (1 + Σ%add) × Π%mul = final, every final stat, the active modifiers (by source),
  * the held statuses and the last traced hits (effect chains, M5).
  */
@@ -15,7 +15,7 @@ export function formatHeroStats(d: HeroStatsData): string {
   const ms = d.moveSpeed;
   const lines = [
     `Lv ${d.level}  xp ${Math.floor(d.xp)}/${d.xpToNext}`,
-    `hp ${Math.floor(d.hp)}/${Math.round(d.finals.maxHp)}  mp ${Math.floor(d.mp)}/${Math.round(d.finals.maxMana)}`,
+    `hp ${Math.floor(d.hp)}/${Math.round(d.finals.maxHp)}`,
     `moveSpeed ${num(ms.base)} ${signed(ms.flat)} ×(1+${ms.addSum.toFixed(2)}) ×${ms.mulProd.toFixed(2)} = ${ms.final.toFixed(2)}`,
   ];
   const stats = STAT_KEYS.filter((k) => k !== 'moveSpeed').map((k) => `${k} ${num(d.finals[k])}`);

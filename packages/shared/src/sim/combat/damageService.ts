@@ -1,12 +1,13 @@
 import type { EntityId, World } from '../../ecs';
 import type { DamageType } from '../../data/combat';
 import { Dying, Health, UnitKind } from '../components/core';
-import { formatOrigin, formatTrace, type EffectContext } from '../effects/context';
+import { deriveContext, formatOrigin, formatTrace, type EffectContext } from '../effects/context';
 import type { EventSink } from '../events';
 import type { Rng } from '../rng';
 import type { ReadonlyStats } from '../stats/statService';
 import { statIndex } from '../stats/stats';
 import type { TriggerFirer } from '../triggers/triggerIndex';
+import type { HealService } from './healService';
 import { isActive } from './life';
 import { mitigate } from './mitigate';
 
@@ -18,6 +19,10 @@ const DAMAGE_AMP = statIndex('damageAmp');
  * The only code path that reduces HP (combat.md). Order: amount → crit (attacks only) → source amp and
  * target reduction → armor / magic resist → hp. The first hit that takes a unit to 0 marks it `Dying`
  * (killer = its source, cause = the context); later hits in the same tick do nothing.
+ * Vampirism: after the hit, the source heals by `abilityVamp × removed` when the chain's root is an ability,
+ * and by `lifesteal × removed` when the hit is an attack. Both read the source's LIVE stats at the moment the
+ * damage lands (not the cast-time snapshot: Ravenous scales with current missing HP and R pulses last seconds);
+ * a despawned source has no stats and heals nothing.
  * It is also the single fire point of `onDamageDealt`, `onAttackHit` and `onDamageTaken` (triggers.md).
  */
 export class DamageService {
@@ -26,6 +31,7 @@ export class DamageService {
     private readonly stats: ReadonlyStats,
     private readonly events: EventSink,
     private readonly triggers: TriggerFirer,
+    private readonly heals: HealService,
   ) {}
 
   /** Applies one hit from `ctx.source` (stats from `ctx.sourceStats`); returns the HP actually removed. */
@@ -52,11 +58,24 @@ export class DamageService {
       this.world.add(target, Dying, { killer: source, cause: ctx });
     }
     if (removed > 0) {
+      this.vamp(ctx, removed, isAttack);
       const info = { damageType: type, isAttack };
       this.triggers.fire('onDamageDealt', source, target, ctx, info);
       if (isAttack) this.triggers.fire('onAttackHit', source, target, ctx, info);
       this.triggers.fire('onDamageTaken', target, source, ctx, info);
     }
     return removed;
+  }
+
+  /** Heals the source for a share of `removed`; the heal's trace is the hit's trace plus a `vamp` step. */
+  private vamp(ctx: EffectContext, removed: number, isAttack: boolean): void {
+    if (ctx.trace[0]?.kind === 'ability') this.heal(ctx, 'abilityVamp', removed);
+    if (isAttack) this.heal(ctx, 'lifesteal', removed);
+  }
+
+  private heal(ctx: EffectContext, id: 'abilityVamp' | 'lifesteal', removed: number): void {
+    if (!this.world.alive(ctx.source)) return;
+    const amount = this.stats.get(ctx.source, id) * removed;
+    if (amount > 0) this.heals.apply(deriveContext(ctx, { kind: 'vamp', id }), ctx.source, amount);
   }
 }

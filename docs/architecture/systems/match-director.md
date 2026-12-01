@@ -58,7 +58,7 @@ const phases: { [P in MatchPhase]: PhaseHandler } = { prep, wave, pvp, end };
 
 | Phase | enter | tick → transition | exit |
 |---|---|---|---|
-| `prep` | Revive every `Dead` hero in its team arena (full HP and mana, `unitRespawned`), open the shop, `phaseEndsAt = now + prep` | Timer or all ready → `wave` | Close the shop |
+| `prep` | Revive every `Dead` hero in its team arena (full HP, `unitRespawned`), open the shop, `phaseEndsAt = now + prep` | Timer or all ready → `wave` | Close the shop |
 | `wave` | For each team: load `rounds[round]` into its `TeamWave` (chunk counts scaled by that team's heroes at wave start), `phaseEndsAt = now + waveTimer` | Per team, see [team wave outcome](#team-wave-outcome). **All teams done** (cleared, wiped or timed out) → final round → `end`; `round.pvpAfter` → `pvp`; else `round++` → `prep` | Remove leftover creeps |
 | `pvp` | Build this phase's pairs (seeded, avoid last opponents), open the shop for spectating teams, start the first fight | See [team-fight orchestration](#team-fight-orchestration). No fights left → `round++` → `prep` | Restore all fighters, close the shop |
 | `end` | Rank teams by `TeamScore.total` (ties: higher team level, then earlier last clear), emit `matchEnded { placings }`, freeze the AI | Terminal (the room closes after the clients have seen the ranking) | — |
@@ -109,7 +109,7 @@ Checked per team in `wave.tick`:
 2. **Start a fight:**
    - Store `snapshot` (position, zone) for each hero of both teams.
    - Teleport the heroes to their side's spawn points in zone `pvp`.
-   - Revive dead ones, full HP and mana, reset cooldowns, remove non-permanent statuses.
+   - Revive dead ones, full HP, reset cooldowns, remove non-permanent statuses.
    - Apply `status.duel-lock` (root + silence + disarm, 3 s). Emit `teamFightStarted { a, b }`.
 3. **Isolation is free:** everything requires the same zone, so the spectating teams (in their arenas) and the PvP arena never interact.
 4. **End:** when every hero of one team is dead, or at the timer (45 s).

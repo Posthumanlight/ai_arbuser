@@ -1,7 +1,8 @@
 # Stats and modifiers
 
-> **Phase:** `stats` (`StatRecomputeSystem`, `RegenSystem`; `CcFlagsSystem` *planned*) · **Location:** `shared/src/sim/stats/`
-> **Status (M3):** built: modifiers, team-level growth, clamps, health/mana with regen, sync, debug stat play. *Planned:* `CcFlags`, shields, the strongest-slow rule (status system).
+> **Phase:** `stats` (`StatRecomputeSystem`, `RegenSystem`) · **Location:** `shared/src/sim/stats/`
+> **Status (M3):** built: modifiers, team-level growth, clamps, health with regen (mana removed, ADR 0014), sync, debug stat play. *Planned:* shields, the strongest-slow rule (status system).
+> **Status (M7):** `StatService.replaceModifier(e, mod)` sets the value of the modifier with the same (source, stat, op), or adds it; dynamic status modifiers use it ([status-effects](status-effects.md#dynamic-modifiers)). `CcFlags` (`targetable`, `phasing`) is built, folded in phase `status` by `CcFlagsSystem` ([status-effects](status-effects.md#as-built-m7)).
 > **Rules:** [design/heroes.md](../../design/heroes.md#stats) · **Decision:** [ADR 0003](../../adr/0003-flat-stats-growth.md)
 
 ## Purpose
@@ -11,15 +12,17 @@ This is the one way every unit's numbers are computed: heroes, creeps, bosses an
 
 ```ts
 export const STAT_KEYS = [
-  'maxHp', 'hpRegen', 'maxMana', 'manaRegen',
+  'maxHp', 'hpRegen',
   'attackDamage', 'abilityPower', 'armor', 'magicResist',
   'attackSpeed', 'attackRange', 'critChance', 'critMultiplier',
-  'moveSpeed', 'abilityHaste', 'lifesteal',
+  'moveSpeed', 'abilityHaste', 'lifesteal', 'abilityVamp',
   'damageAmp', 'damageReduction',
 ] as const;
 export type StatKey = typeof STAT_KEYS[number];
 export type StatId = number & { __brand: 'StatId' };   // index into STAT_KEYS, compiled at registry load
 ```
+
+`lifesteal` is the share of **attack** damage dealt that heals the attacker. `abilityVamp` is the share of **ability** damage dealt (any hit whose effect chain started with an ability) that heals the caster. Both are applied by `DamageService` through `HealService` ([combat](combat.md#damage-pipeline-damageserviceapply)); both are open-ended (min 0).
 
 Clamps live in `data/stats.ts` (*draft*):
 
@@ -36,11 +39,11 @@ Clamps live in `data/stats.ts` (*draft*):
 | Component | Data | Synced |
 |---|---|---|
 | `Stats` | `base`, `growth: Float64Array` (from the def), `final: Float32Array`, `dirty: boolean` | no (see `UnitStats`) |
-| `UnitStats` | `maxHp`, `maxMana`, `moveSpeed`: a projection of `final`, written only by recompute | yes (`u32`, `u32`, `f32`) |
+| `UnitStats` | `maxHp`, `moveSpeed`, `attackRange`: a projection of `final`, written only by recompute | yes (`u32`, `f32`, `f32`) |
 | `Modifiers` | `list: Modifier[]` | no |
 | `Health` | `hp` (float in the sim) | yes (`u32`, rounded by the adapter: levels are uncapped) |
-| `Mana` | `mp`; only units with `maxMana > 0` have it | yes (`u32`) |
-| `CcFlags` *(planned)* | `canMove`, `canAttack`, `canCast`, `targetable`, `damageable`, `ccImmune` (derived) | `canMove` and `canCast` only |
+| `HeroResource` | `id`, `cur`, `max`; only heroes whose def declares a resource have it ([ADR 0014](../../adr/0014-no-mana-hero-resources.md)); written only by `ResourceService` (check, pay, regen, reset) | yes (`str`, `u16`, `u16`) |
+| `CcFlags` | Built (M7): `targetable`, `phasing` (derived from status tags; `sim/status/ccFlags.ts`). *Planned:* `canMove`, `canAttack`, `canCast`, `damageable`, `ccImmune` | yes: `targetable`, `phasing` (`bool`); *planned:* `canMove`, `canCast` |
 
 - **`final` is a `Float32Array`** (*my call*, M3): the synced `f32` `moveSpeed` is then bit-identical to the value the server steers with, so client prediction is exact.
 - **`UnitStats`** keeps the wire small: clients get only what the HUD and prediction need. The full stat list reaches the client only through the dev-only `debug:heroStats` message.
@@ -73,20 +76,20 @@ final(s) = clamp( (base(s) + Σ flat(s)) × (1 + Σ pctAdd(s)) × Π (1 + pctMul
 
 ## Algorithm
 - A team level-up marks **every hero** dirty (one level, many heroes).
-- Anything that changes modifiers (item add/remove, status apply/remove/stack change, scaling) calls `StatService.addModifier(e, mod)` / `removeBySource(e, source)`, which set `Stats.dirty`. Nothing else writes `final`.
+- Anything that changes modifiers (item add/remove, status apply/remove/stack change, scaling) calls `StatService.addModifier(e, mod)` / `removeBySource(e, source)`, which set `Stats.dirty`; a dynamic status modifier changes its value with `replaceModifier(e, mod)` (dirty only when the value changed). Nothing else writes `final`.
 - `StatRecomputeSystem` (phase `stats`): for dirty entities only, recompute every stat in a single pass over the modifier list (accumulate into scratch arrays, so there are no allocations). `spawnUnit` recomputes immediately, so a new unit has valid stats on its first tick.
 - **Timing:** recompute runs in `stats`, after `movement`. A modifier added during tick N reaches movement on tick N+1; client prediction absorbs that tick as a small blended correction.
 - **`maxMoveSpeed()`:** the fastest final `moveSpeed` among living units (cached; rescanned when a `moveSpeed` changes or a unit despawns). Steering uses it as the avoidance reach bound; the client predictor uses the max synced `moveSpeed` the same way.
-- **HP/mana on max change:** if `maxHp` increases, add the delta to `hp` (so buying HP heals by that amount); if it decreases, clamp `hp`. The same applies to mana.
+- **HP on max change:** if `maxHp` increases, add the delta to `hp` (so buying HP heals by that amount); if it decreases, clamp `hp`.
 - `RegenSystem`: `hp += hpRegen × dt`, unless the unit is dead. No regen in PvP fight countdowns.
-- `CcFlagsSystem`: derives the flags from the entity's active status **tags** ([status-effects](status-effects.md#crowd-control-tags)). Flags are recomputed only when the status set changed (a dirty flag shared with stats).
+- `CcFlagsSystem`: derives the flags from the entity's active status **tags** ([status-effects](status-effects.md#crowd-control-tags)). As built (M7) it runs in phase `status`, after `StatusTickSystem`, and folds every unit each tick (status lists are a few entries long).
 
 ## Read API (ISP)
 
 ```ts
 interface ReadonlyStats { get(e: EntityId, k: StatKey): number; maxMoveSpeed(): number }   // what systems, effect handlers & AI get
 ```
-`StatService` (`ctx.services.stats`, also `sim.stats`) adds `addModifier`, `removeBySource`, `modifiers`, `markDirty`, `markHeroesDirty`, `recompute`, and `breakdown(e, k, out)` (base, Σflat, Σ%add, Π%mul, final: for tooltips and the dev panel).
+`StatService` (`ctx.services.stats`, also `sim.stats`) adds `addModifier`, `replaceModifier`, `removeBySource`, `modifiers`, `markDirty`, `markHeroesDirty`, `recompute`, and `breakdown(e, k, out)` (base, Σflat, Σ%add, Π%mul, final: for tooltips and the dev panel).
 
 ## Events
 None. Stats are derived state. The client sees `maxHp` etc. through sync.

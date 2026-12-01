@@ -3,12 +3,13 @@ import type { Vec2 } from '../../../math/vec2';
 import type { System } from '../../context';
 import { Motion, Position, UnitKind, Zone } from '../../components/core';
 import { isActive } from '../../combat/life';
+import { isTargetable } from '../../status/ccFlags';
 
 /** Fields are rebuilt this often per zone (engine tuning). Zones are staggered by index. */
 export const FLOW_REBUILD_INTERVAL = 5;
 
 /**
- * Rebuilds each zone's flow field from the living heroes in it, every few ticks and only while some
+ * Rebuilds each zone's flow field from the living, targetable heroes in it, every few ticks and only while some
  * unit in the zone follows a flow goal (a field nobody reads is not worth a Dijkstra).
  * A zone's first rebuild (or one after a gap) happens on the tick it is needed.
  */
@@ -28,7 +29,8 @@ export function createFlowFieldSystem(): System {
       }
       if (demand.size === 0) return;
       for (const e of world.query(UnitKind, Position, Zone).entities) {
-        if (world.getOrThrow(e, UnitKind).kind !== 'hero' || !isActive(world, e)) continue;
+        // Creeps do not hunt an untargetable hero (status-effects.md): it is no flow source.
+        if (world.getOrThrow(e, UnitKind).kind !== 'hero' || !isActive(world, e) || !isTargetable(world, e)) continue;
         const zone = world.getOrThrow(e, Zone).zone;
         if (!demand.has(zone)) continue;
         let list = sources.get(zone);

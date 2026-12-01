@@ -1,9 +1,10 @@
 import type { World } from '../ecs';
-import { Health, Mana, Modifiers, Motion, Position, Stats } from './components/core';
+import { Health, HeroResource, Modifiers, Motion, Position, Stats } from './components/core';
 import { statIndex } from './stats/stats';
 import { AttackState } from './combat/autoAttack';
 import { Projectile } from './combat/projectile';
 import { Statuses } from './status/statuses';
+import { CcFlags } from './status/ccFlags';
 import { MatchState } from './match/matchState';
 import { TeamWave } from './match/teamWave';
 
@@ -38,10 +39,13 @@ export function hashWorld(world: World, tick: number): string {
     if (pr) feed(`:p${pr.travelled.toFixed(4)}`);
     const a = world.get(e, AttackState);
     if (a) feed(`:a${a.phase}${a.target ?? '-'}${a.phaseEndsAt.toFixed(3)}`);
-    const mp = world.get(e, Mana);
-    if (mp) feed(`:p${mp.mp.toFixed(3)}`);
+    const res = world.get(e, HeroResource);
+    if (res) feed(`:r${res.cur.toFixed(3)}/${res.max.toFixed(1)}`);
     const st = world.get(e, Statuses);
     if (st) for (const s of st.list) feed(`:st${s.statusId}@${s.expiresAt ?? 'p'}/${s.nextPulseAt ?? '-'}`);
+    // Derived from statuses, but folded once per tick (so it can lag them) and it steers targeting and collision.
+    const cc = world.get(e, CcFlags);
+    if (cc) feed(`:c${cc.targetable ? 1 : 0}${cc.phasing ? 1 : 0}`);
   }
   return h.toString(16).padStart(8, '0');
 }

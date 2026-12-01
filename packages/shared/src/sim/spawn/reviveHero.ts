@@ -1,11 +1,11 @@
 import type { EntityId, World } from '../../ecs';
-import { Collider, Dead, Health, Mana, Motion, Position, Zone } from '../components/core';
+import { Collider, Dead, Health, Motion, Position, Zone } from '../components/core';
 import type { SimContext } from '../context';
 import type { MovementEnv } from '../movement/kernel';
 import { findFreeSpot } from './findFreeSpot';
 
 /**
- * Brings a dead hero back (sandbox respawn timer, match Prep): not `Dead` any more, full hp and mana, stopped,
+ * Brings a dead hero back (sandbox respawn timer, match Prep): not `Dead` any more, full hp and its resource reset, stopped,
  * on a free spot near one of its zone's spawn points. Emits `unitRespawned`. The one revive path (DRY).
  */
 export function reviveHero(world: World, ctx: SimContext, env: MovementEnv, e: EntityId): void {
@@ -25,7 +25,6 @@ export function reviveHero(world: World, ctx: SimContext, env: MovementEnv, e: E
     m.vy = 0;
   }
   world.getOrThrow(e, Health).hp = ctx.services.stats.get(e, 'maxHp');
-  const mana = world.get(e, Mana);
-  if (mana) mana.mp = ctx.services.stats.get(e, 'maxMana');
+  ctx.services.resources.reset(e);
   ctx.events.emit({ type: 'unitRespawned', unit: e });
 }

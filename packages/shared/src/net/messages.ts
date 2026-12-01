@@ -16,7 +16,7 @@ export const DEBUG_MSG = {
   modifier: 'debug:modifier',
   /** `{}`: remove every debug modifier from the sender's hero. */
   clearModifiers: 'debug:clearModifiers',
-  /** `{}`: the sender's hero hp and mana drop to DEBUG_HURT_FRACTION of max. */
+  /** `{}`: the sender's hero hp drops to DEBUG_HURT_FRACTION of max. */
   hurt: 'debug:hurt',
   /** `{}`: two training posts in a row east of the sender's hero (4 and 6 units away): deterministic targets. */
   spawnPosts: 'debug:spawnPosts',
@@ -34,7 +34,6 @@ export interface HeroStatsData {
   xp: number;
   xpToNext: number;
   hp: number;
-  mp: number;
   finals: Record<StatKey, number>;
   moveSpeed: StatBreakdown;
   modifiers: Modifier[];

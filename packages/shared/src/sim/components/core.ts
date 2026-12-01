@@ -51,8 +51,10 @@ export const PathState = defineComponent<{
 export const Stats = defineComponent<StatsData>('stats');
 /** Current hit points (float in the sim, rounded on the wire). Max comes from the maxHp stat. */
 export const Health = defineComponent<{ hp: number }>('health', { sync: { fields: { hp: 'u32' } } });
-/** Current mana; only units with maxMana > 0 have it. */
-export const Mana = defineComponent<{ mp: number }>('mana', { sync: { fields: { mp: 'u32' } } });
+/** A hero's optional specific resource (ADR 0014); only units whose def declares one have it. Written only by ResourceService. */
+export const HeroResource = defineComponent<{ id: string; cur: number; max: number }>('heroResource', {
+  sync: { fields: { id: 'str', cur: 'u16', max: 'u16' } },
+});
 /** Marked by DamageService at 0 hp; DeathSystem (phase death) turns it into death. `killer` gets the credit. */
 /** Set by DamageService on the lethal hit: `cause` is that hit's context (onKill trace). */
 export const Dying = defineComponent<{ killer: EntityId | null; cause?: EffectContext }>('dying');
@@ -61,7 +63,7 @@ export const Dead = defineComponent<{ respawnAt: number }>('dead', { sync: { fie
 /** Active stat modifiers (items, statuses, scaling, debug). Written only through StatService. */
 export const Modifiers = defineComponent<{ list: Modifier[] }>('modifiers');
 /** Synced projection of the finals clients need (HUD bars, prediction). Written only by StatService.recompute. */
-export const UnitStats = defineComponent<{ maxHp: number; maxMana: number; moveSpeed: number; attackRange: number }>('unitStats', {
-  sync: { fields: { maxHp: 'u32', maxMana: 'u32', moveSpeed: 'f32', attackRange: 'f32' } },
+export const UnitStats = defineComponent<{ maxHp: number; moveSpeed: number; attackRange: number }>('unitStats', {
+  sync: { fields: { maxHp: 'u32', moveSpeed: 'f32', attackRange: 'f32' } },
 });
 

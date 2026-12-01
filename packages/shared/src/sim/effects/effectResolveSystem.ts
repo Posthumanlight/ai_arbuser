@@ -25,6 +25,9 @@ export function createEffectResolveSystem(): System {
       const amount = def.amount.targetRatios ? scalarIn(ctx, def.amount, (k) => stats.get(target, k)) : scalarIn(ctx, def.amount);
       return c.services.damage.apply(ctx, target, amount, def.damageType, def.isAttack ?? false, c.rng);
     },
+    heal(ctx, target, def) {
+      return current!.services.heal.apply(ctx, target, scalarIn(ctx, def.amount));
+    },
     select(ctx, selector, out) {
       out.length = 0;
       if (selector.kind === 'self') {

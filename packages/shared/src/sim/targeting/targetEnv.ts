@@ -17,6 +17,8 @@ export interface TargetEnv {
   kind(e: EntityId): UnitKindId | undefined;
   /** Alive and not dead/dying. */
   active(e: EntityId): boolean;
+  /** Not `untargetable` (CcFlags; synced to the client). */
+  targetable(e: EntityId): boolean;
   hp(e: EntityId): number;
   readonly obstacles: readonly CircleObstacle[];
   zoneShape(zone: ZoneId): ZoneShape | undefined;

@@ -51,8 +51,9 @@ describe('buildNetSchemas quantization', () => {
 });
 
 describe('buildNetSchemas stat components', () => {
-  it('has unitStats/health/mana/teamProgress children', () => {
+  it('has unitStats/health/heroResource/teamProgress children and no mana', () => {
     const schemas = buildNetSchemas(SYNCED_COMPONENTS);
-    for (const name of ['unitStats', 'health', 'mana', 'teamProgress']) expect(schemas.components.has(name), name).toBe(true);
+    for (const name of ['unitStats', 'health', 'heroResource', 'teamProgress']) expect(schemas.components.has(name), name).toBe(true);
+    expect(schemas.components.has('mana')).toBe(false);
   });
 });

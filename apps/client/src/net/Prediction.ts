@@ -1,4 +1,4 @@
-import { ARENA_MAP, DT, type ArenaMapDef, TICK_RATE, countTargets, type EntityId, type MoveInputLike, type MovementEnv, type NavGrid, type TargetQuery, type TeamId, type Vec2, type ZoneId } from '@arena/shared';
+import { ARENA_MAP, DT, type ArenaMapDef, TICK_RATE, canFollow, countTargets, type EntityId, type MoveInputLike, type MovementEnv, type NavGrid, type TargetQuery, type TeamId, type Vec2, type ZoneId } from '@arena/shared';
 import { createMirrorTargetEnv } from './mirrorTargetEnv';
 import { SimReconciler, type InputHandle } from '@colyseus/sdk';
 import { MoveInputSender } from './MoveInputSender';
@@ -97,10 +97,19 @@ export class Prediction {
       circle.r = h.attackRange + h.radius;
       return countTargets(targets, query) > 0;
     };
+    const follower: { self: EntityId | null; team: TeamId; zone: ZoneId } = { self: null, team: 'team1', zone: 'arena' };
     this.stepper = new HeroStepper(env, nav, 0, (id, out) => {
       const e = this.mirror.entities.get(String(id));
       const p = e?.components.position as { x?: number; y?: number } | undefined;
       if (!e || !p || typeof p.x !== 'number' || typeof p.y !== 'number') return false;
+      // The chase ends on the server's rule (canFollow: dead, untargetable or out of the zone), so both stop together.
+      const own = this.ownEntity();
+      if (own) {
+        follower.self = own.eid as EntityId;
+        follower.team = ((own.components.team as { team?: TeamId } | undefined)?.team ?? 'team1') as TeamId;
+        follower.zone = ((own.components.zone as { zone?: ZoneId } | undefined)?.zone ?? 'arena') as ZoneId;
+        if (!canFollow(targets, follower, id as EntityId)) return false;
+      }
       out.x = p.x;
       out.y = p.y;
       out.r = (e.components.collider as { radius?: number } | undefined)?.radius ?? 0;

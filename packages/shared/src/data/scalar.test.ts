@@ -32,3 +32,16 @@ describe('evaluateScalar targetRatios', () => {
     expect(evaluateScalar({ targetRatios: { maxHp: 0.1 } }, 1, stats({}))).toBe(0);
   });
 });
+
+describe('evaluateScalar selfRatios', () => {
+  it('selfRatios scale by the holder HP state', () => {
+    const s = { base: 0.1, selfRatios: { missingHpFrac: 0.3 } };
+    expect(evaluateScalar(s, 1, stats({}), undefined, { hpFrac: 1, missingHpFrac: 0 })).toBeCloseTo(0.1);
+    expect(evaluateScalar(s, 1, stats({}), undefined, { hpFrac: 0.5, missingHpFrac: 0.5 })).toBeCloseTo(0.25);
+    expect(evaluateScalar(s, 1, stats({}), undefined, { hpFrac: 0, missingHpFrac: 1 })).toBeCloseTo(0.4);
+    expect(evaluateScalar({ selfRatios: { hpFrac: 2 } }, 1, stats({}), undefined, { hpFrac: 0.25, missingHpFrac: 0.75 })).toBeCloseTo(0.5);
+  });
+  it('selfRatios without a holder are 0', () => {
+    expect(evaluateScalar({ base: 0.1, selfRatios: { missingHpFrac: 0.3 } }, 1, stats({}))).toBeCloseTo(0.1);
+  });
+});

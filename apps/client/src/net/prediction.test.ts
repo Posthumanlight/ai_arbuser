@@ -8,6 +8,10 @@ import {
   UnitStats,
   Dead,
   CHASER_UNIT,
+  CcFlags,
+  STATUS_DEFS,
+  type StatusDef,
+  type UnitDef,
   createEffectContext,
   type EntityId,
   buildRegistry,
@@ -87,6 +91,11 @@ const toIntent = (frame: MoveInputLike, track: { stickHeld: boolean; lastClickSe
       return { type: 'moveDir', dx: frame.dx, dy: frame.dy };
     case 'moveTo':
       return { type: 'moveTo', x: frame.tx, y: frame.ty };
+    // As the server's InputAdapter maps them.
+    case 'attackMove':
+      return { type: 'attackMove', x: frame.tx, y: frame.ty };
+    case 'attackUnit':
+      return { type: 'attack', target: frame.target as EntityId };
     case 'stop':
       return { type: 'stop' };
     default:
@@ -99,9 +108,12 @@ const toIntent = (frame: MoveInputLike, track: { stickHeld: boolean; lastClickSe
  * 75 ms each way, one input frame consumed per 50 ms server tick (backlog collapsed like MatchRoom),
  * every patch carrying the ack. Time advances in 1 ms steps; the client renders at 60 fps.
  */
-function harness(o: { stats?: boolean } = {}) {
+function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: readonly StatusDef[] } = {}) {
   const withStats = o.stats ?? true;
-  const sim = createSimulation({ seed: 1, data: buildRegistry({ units: UNIT_DEFS, map: ARENA_MAP }) });
+  const sim = createSimulation({
+    seed: 1,
+    data: buildRegistry({ units: [...UNIT_DEFS, ...(o.units ?? [])], map: ARENA_MAP, ...(o.statuses ? { statuses: [...STATUS_DEFS, ...o.statuses] } : {}) }),
+  });
   const spawn = ARENA_MAP.zones.find((z) => z.id === 'arena')!.spawnPoints[0]!; // (4, 0): open ground toward the centre
   const unit = sim.spawnUnit(DUMMY_UNIT.id, { at: spawn, zone: 'arena', team: 'team1', owner: ME });
   const pos = () => sim.world.getOrThrow(unit, Position);
@@ -109,7 +121,7 @@ function harness(o: { stats?: boolean } = {}) {
 
   let now = 0;
   const toServer: { at: number; frame: MoveInputLike }[] = [];
-  const toClient: { at: number; ack: number; tick: number; x: number; y: number; moveSpeed: number; dead: number | null; others: [string, number, number][] }[] = [];
+  const toClient: { at: number; ack: number; tick: number; x: number; y: number; moveSpeed: number; dead: number | null; others: [string, number, number, { targetable: boolean; phasing: boolean } | null][] }[] = [];
   /** Other units mirrored like the real client does (latest server positions). */
   const others = new Map<string, EntityId>();
   const speed = () => sim.world.getOrThrow(unit, UnitStats).moveSpeed;
@@ -127,7 +139,7 @@ function harness(o: { stats?: boolean } = {}) {
   mirror.setComponent(id, 'zone', { zone: 'arena' });
   mirror.setComponent(id, 'owner', { player: ME });
   mirror.setComponent(id, 'unitKind', { kind: 'hero', defId: DUMMY_UNIT.id });
-  if (withStats) mirror.setComponent(id, 'unitStats', { maxHp: 600, maxMana: 300, moveSpeed: speed(), attackRange: 1.5 });
+  if (withStats) mirror.setComponent(id, 'unitStats', { maxHp: 600, moveSpeed: speed(), attackRange: 1.5 });
   mirror.commit(sim.tick, null);
 
   const room = { sessionId: ME as string, clock: { serverNow: () => now }, input: () => input };
@@ -146,10 +158,11 @@ function harness(o: { stats?: boolean } = {}) {
       if (intent) inbox.push({ player: ME, seq: consumed, intent });
     }
     sim.step(inbox);
-    const snap: [string, number, number][] = [];
+    const snap: [string, number, number, { targetable: boolean; phasing: boolean } | null][] = [];
     for (const [oid, oe] of others) {
       const op = sim.world.get(oe, Position);
-      if (op) snap.push([oid, op.x, op.y]);
+      const cc = sim.world.get(oe, CcFlags);
+      if (op) snap.push([oid, op.x, op.y, cc ? { targetable: cc.targetable, phasing: cc.phasing } : null]);
     }
     toClient.push({ at: now + ONE_WAY_MS, ack: consumed, tick: sim.tick, x: pos().x, y: pos().y, moveSpeed: speed(), dead: sim.world.get(unit, Dead)?.respawnAt ?? null, others: snap });
   };
@@ -165,7 +178,10 @@ function harness(o: { stats?: boolean } = {}) {
       if (withStats) mirror.setComponent(id, 'unitStats', { moveSpeed: Math.fround(p.moveSpeed) });
       if (p.dead !== null) mirror.setComponent(id, 'dead', { respawnAt: p.dead });
       else mirror.clearComponent(id, 'dead');
-      for (const [oid, ox, oy] of p.others) mirror.setComponent(oid, 'position', { x: quantize(ox), y: quantize(oy) });
+      for (const [oid, ox, oy, cc] of p.others) {
+        mirror.setComponent(oid, 'position', { x: quantize(ox), y: quantize(oy) });
+        if (cc) mirror.setComponent(oid, 'ccFlags', cc);
+      }
       mirror.commit(p.tick, { serverNow: () => now, lastServerTime: () => now - ONE_WAY_MS, smoothedRtt: () => 2 * ONE_WAY_MS });
       input.ack(p.ack);
     }
@@ -196,9 +212,9 @@ function harness(o: { stats?: boolean } = {}) {
     return { x: p.x, y: p.y };
   };
   const server = (): Vec2 => ({ x: pos().x, y: pos().y });
-  /** A chaser in the sim, mirrored as an enemy unit. */
-  const spawnEnemy = (x: number, y: number): EntityId => {
-    const e = sim.spawnUnit(CHASER_UNIT.id, { at: { x, y }, zone: 'arena', team: 'enemies' });
+  /** A chaser (or `defId`) in the sim, mirrored as an enemy unit. */
+  const spawnEnemy = (x: number, y: number, defId: string = CHASER_UNIT.id): EntityId => {
+    const e = sim.spawnUnit(defId, { at: { x, y }, zone: 'arena', team: 'enemies' });
     const oid = String(e);
     others.set(oid, e);
     mirror.addEntity(oid);
@@ -207,7 +223,7 @@ function harness(o: { stats?: boolean } = {}) {
     mirror.setComponent(oid, 'collider', { radius: CHASER_UNIT.radius });
     mirror.setComponent(oid, 'zone', { zone: 'arena' });
     mirror.setComponent(oid, 'team', { team: 'enemies' });
-    mirror.setComponent(oid, 'unitKind', { kind: 'creep', defId: CHASER_UNIT.id });
+    mirror.setComponent(oid, 'unitKind', { kind: 'creep', defId });
     return e;
   };
   /** Kills the own hero on the server (lethal true damage from `killer`). */
@@ -413,5 +429,27 @@ describe('Prediction review fixes (M4 final)', () => {
     h.prediction.sender.attackMove(16, 0);
     h.run(2500);
     expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.15);
+  });
+});
+
+describe('Prediction with status flags (M7)', () => {
+  /** A creep-sized enemy that neither moves nor attacks. */
+  const POST: UnitDef = { ...CHASER_UNIT, id: 'unit.test-post', brain: undefined, attack: undefined };
+  const HIDDEN: StatusDef = { id: 'status.test-untargetable', name: 'Hidden', duration: 10, stacking: 'refresh', tags: ['untargetable'] };
+
+  it('a chase on a target that turns untargetable ends on the server and in the prediction alike', () => {
+    const h = harness({ units: [POST], statuses: [HIDDEN] });
+    const enemy = h.spawnEnemy(14, 0, POST.id);
+    const enemyAt = { x: 14, y: 0 };
+    h.run(300);
+    h.prediction.sender.attackUnit(enemy);
+    h.run(400); // chasing
+    h.sim.services.statuses.apply(enemy, HIDDEN.id, createEffectContext(h.sim.world, h.sim.stats, enemy, { kind: 'ability', id: 'test' }, 1, { target: enemy }), h.sim.tick);
+    h.run(1500);
+    const stopped = h.server();
+    expect(dist(stopped, enemyAt)).toBeGreaterThan(4); // the chase ended well short of the target
+    h.run(500);
+    expect(dist(h.server(), stopped)).toBeLessThan(1e-9);
+    expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.05);
   });
 });

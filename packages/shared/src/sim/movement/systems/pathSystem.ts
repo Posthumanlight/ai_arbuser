@@ -5,6 +5,7 @@ import { planPath } from '../kernel/goals';
 import { hasLineOfSight } from '../lineOfSight';
 import type { NavGrid } from '../navGrid';
 import { OCC_CONGESTION_THRESHOLD, type OccupancyGrid } from '../occupancy';
+import { isPhasing } from '../../status/ccFlags';
 
 /** Max A* requests per tick (movement.md: path budget). Engine tuning, not game balance. */
 export const PATH_BUDGET_PER_TICK = 8;
@@ -29,12 +30,15 @@ export function createPathSystem(): System {
   let startX = -1;
   let startY = -1;
   let exemptReach = 0;
-  const cost = (cx: number, cy: number): number => occ!.cost(cx, cy, self);
+  // A phasing planner walks through units, so crowds neither cost nor congest its route.
+  let phasing = false;
+  const cost = (cx: number, cy: number): number => (phasing ? 0 : occ!.cost(cx, cy, self));
   // Cells around the destination and around the unit itself are exempt. A crowded goal must not block
   // the plan (the unit ends its move next to whoever occupies it, see hasArrived), and a unit standing
   // against an idle neighbour sits inside that neighbour's footprint: counting it would make every
   // shortcut fail and trigger replans forever.
   const congested = (cx: number, cy: number): boolean =>
+    !phasing &&
     (Math.abs(cx - goalX) > exemptReach || Math.abs(cy - goalY) > exemptReach) &&
     (Math.abs(cx - startX) > exemptReach || Math.abs(cy - startY) > exemptReach) &&
     occ!.cost(cx, cy, self) >= OCC_CONGESTION_THRESHOLD;
@@ -74,6 +78,7 @@ export function createPathSystem(): System {
             const p = world.getOrThrow(e, Position);
             const target = path.points[Math.min(path.index, path.points.length - 1)]!;
             self = e;
+            phasing = isPhasing(world, e);
             setExempt(nav, p.x, p.y, goal.x, goal.y);
             if (hasLineOfSight(nav, p, target, 0) && !hasLineOfSight(nav, p, target, 0, congested)) {
               path.pending = true;
@@ -98,6 +103,7 @@ export function createPathSystem(): System {
         const radius = world.get(e, Collider)?.radius ?? 0;
         // The nav grid is already built for the unit radius (map.navClearance), so no extra clearance.
         self = e;
+        phasing = isPhasing(world, e);
         const from = world.getOrThrow(e, Position);
         setExempt(nav, from.x, from.y, goal.x, goal.y);
         path.planX = goal.x;

@@ -8,7 +8,6 @@ export interface Vec2 {
 /** The slice of the dev `debug:heroStats` payload the e2e specs read. */
 export interface HeroStats {
   level: number;
-  mp: number;
   finals: { moveSpeed: number; maxHp: number; attackDamage: number };
   modifiers: unknown[];
 }
@@ -27,6 +26,7 @@ type DebugApi = {
   entityCount(): number;
   drawCalls(): number;
   heroStats(): HeroStats | null;
+  qCooldown(): { readyAt: number; startedAt: number; tick: number } | null;
   ownHealth(): { hp: number; maxHp: number } | null;
   units(): UnitInfo[];
   screenPos(x: number, y: number): Vec2 | null;
@@ -47,7 +47,11 @@ export const entityCount = (page: Page): Promise<number> =>
 export const heroStats = (page: Page): Promise<HeroStats | null> =>
   page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.heroStats() ?? null);
 
-export const ownHealth = (page: Page): Promise<{ hp: number; maxHp: number } | null> =>
+/** Own Q cooldown as synced; `startedAt > 0` once a cast went through. */
+export const qCooldown = (page: Page): Promise<{ readyAt: number; startedAt: number; tick: number } | null> =>
+  page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.qCooldown() ?? null);
+
+export const ownHealth =(page: Page): Promise<{ hp: number; maxHp: number } | null> =>
   page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.ownHealth() ?? null);
 
 export const units = (page: Page): Promise<UnitInfo[]> => page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.units() ?? []);

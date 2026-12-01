@@ -7,7 +7,8 @@ import { Inventory } from '../items/inventory';
 import { MatchState } from '../match/matchState';
 import { TeamWave } from '../match/teamWave';
 import { Score, TeamScore } from '../match/score';
-import { Collider, Dead, Facing, Health, Mana, Owner, Position, Team, UnitKind, UnitStats, Visual, Zone } from './core';
+import { CcFlags } from '../status/ccFlags';
+import { Collider, Dead, Facing, Health, HeroResource, Owner, Position, Team, UnitKind, UnitStats, Visual, Zone } from './core';
 
 /**
  * Every component clients receive, in a stable order (the names are the wire/mirror keys). Drives the
@@ -25,9 +26,10 @@ export const SYNCED_COMPONENTS: readonly ComponentType<object>[] = [
   Team,
   UnitStats,
   Health,
-  Mana,
+  HeroResource,
   TeamProgress,
   Dead,
+  CcFlags,
   AbilityCooldowns,
   ProjectileView,
   Wallet,

@@ -1,12 +1,14 @@
 import type { EntityId, World } from '../../ecs';
 import { evaluateScalar } from '../../data/scalar';
-import { Facing, Mana, Position } from '../components/core';
+import { Facing, Position } from '../components/core';
 import type { SimContext, System } from '../context';
 import { isActive } from '../combat/life';
 import { createEffectContext, unitLevel, type EffectContext } from '../effects/context';
 import { secondsToTicks } from '../phases';
 import type { StatKey } from '../stats/stats';
-import { AbilityCooldowns, AbilitySet, type AbilitySetData } from './abilitySet';
+import { ForcedMotion } from '../movement/forcedMotion';
+import { AbilitySet, type AbilitySetData } from './abilitySet';
+import { setSlotCooldown, slotReadyAt } from './cooldowns';
 import type { AbilityDef, AbilitySlot } from './types';
 import { validateCast, type CastView } from './validateCast';
 
@@ -18,7 +20,7 @@ function complete(ctx: SimContext, caster: EntityId, abilityId: string, effectCt
 }
 
 /**
- * Phase `casting` (abilities.md): validates the pending cast, pays mana, starts the cooldown
+ * Phase `casting` (abilities.md): validates the pending cast, pays the resource cost (if any), starts the cooldown
  * (`ceil(ticks × 100 / (100 + abilityHaste))`), aims (direction from the caster to the clicked point, the
  * facing when the point is on the caster; the point clamped to range) and enqueues the ability's effects
  * with a context snapshotted now. A cast time defers the effects to `endsAt`.
@@ -27,29 +29,21 @@ export function createCastSystem(): System {
   const view = (world: World, ctx: SimContext, e: EntityId, set: AbilitySetData): CastView => ({
     active: isActive(world, e),
     level: unitLevel(world, ctx.services.progress, e),
-    mana: world.get(e, Mana)?.mp ?? 0,
+    canPay: (id: string, amount: number) => ctx.services.resources.canPay(e, id, amount),
     ability: (slot: AbilitySlot) => {
       const s = set.slots[slot];
       return s ? ctx.data.ability(s.abilityId) : undefined;
     },
-    readyAt: (slot: AbilitySlot) => set.slots[slot]?.readyAt,
+    readyAt: (slot: AbilitySlot) => slotReadyAt(world, e, slot),
     stat: (k: StatKey) => ctx.services.stats.get(e, k),
+    busy: set.casting !== null || world.has(e, ForcedMotion),
   });
 
   const start = (world: World, ctx: SimContext, e: EntityId, set: AbilitySetData, slot: AbilitySlot, ability: AbilityDef, x: number, y: number, level: number): void => {
     const stat = (k: StatKey): number => ctx.services.stats.get(e, k);
-    const cost = ability.cost ? evaluateScalar(ability.cost, level, stat) : 0;
-    const mana = world.get(e, Mana);
-    if (mana && cost > 0) mana.mp -= cost;
-    const state = set.slots[slot]!;
+    if (ability.cost) ctx.services.resources.pay(e, ability.cost.resource, evaluateScalar(ability.cost.amount, level, stat));
     const haste = stat('abilityHaste');
-    state.startedAt = ctx.tick;
-    state.readyAt = ctx.tick + Math.ceil((secondsToTicks(evaluateScalar(ability.cooldown, level, stat)) * 100) / (100 + Math.max(0, haste)));
-    const view = world.get(e, AbilityCooldowns);
-    if (view && slot === 'Q') {
-      view.qReadyAt = state.readyAt;
-      view.qStartedAt = state.startedAt;
-    }
+    setSlotCooldown(world, e, slot, ctx.tick, ctx.tick + Math.ceil((secondsToTicks(evaluateScalar(ability.cooldown, level, stat)) * 100) / (100 + Math.max(0, haste))));
 
     const p = world.getOrThrow(e, Position);
     const facing = world.get(e, Facing);
@@ -98,7 +92,7 @@ export function createCastSystem(): System {
         if (!req) continue;
         set.pending = null;
         const v = view(world, ctx, e, set);
-        const reason = validateCast(v, req.slot, ctx.tick) ?? (set.casting ? 'busy' : null);
+        const reason = validateCast(v, req.slot, ctx.tick);
         if (reason) {
           ctx.events.emit({ type: 'castRejected', unit: e, slot: req.slot, reason });
           continue;

@@ -4,7 +4,7 @@ import { RESPAWN_SECONDS } from '../../data/combat';
 import { CHASER_UNIT } from '../../data/units/chaser';
 import { createTestWorld, type TestWorld } from '../../testing/createTestWorld';
 import { Brain } from '../ai/components';
-import { Collider, Dead, Health, Mana, Motion, Position } from '../components/core';
+import { Collider, Dead, Health, Motion, Position } from '../components/core';
 import { createEffectContext } from '../effects/context';
 import type { SimEvent } from '../events';
 import type { PlayerId } from '../intents/types';
@@ -85,11 +85,10 @@ describe('death, respawn, kill XP', () => {
     for (const c of cs) expect(t.sim.world.getOrThrow(c, Brain).target).toBe(live);
   });
 
-  it('respawn at exactly 5 s with full hp and mp, on a free spot', () => {
+  it('respawn at exactly 5 s with full hp, on a free spot', () => {
     const t = createTestWorld();
     const hero = t.spawn({ x: 0, y: 0 }, { owner: P });
     const killer = chaser(t, 0, 8);
-    t.sim.world.getOrThrow(hero, Mana).mp = 0;
     lethal(t, killer, hero);
     const diedAt = t.sim.step([]).tick;
     let respawnedAt = -1;
@@ -101,7 +100,6 @@ describe('death, respawn, kill XP', () => {
     t.step(); // flush of the removed Dead marker
     expect(t.sim.world.has(hero, Dead)).toBe(false);
     expect(t.sim.world.getOrThrow(hero, Health).hp).toBe(600);
-    expect(t.sim.world.getOrThrow(hero, Mana).mp).toBe(300);
     const p = t.sim.world.getOrThrow(hero, Position);
     const kp = t.sim.world.getOrThrow(killer, Position);
     expect(Math.hypot(p.x - kp.x, p.y - kp.y)).toBeGreaterThanOrEqual(t.sim.world.getOrThrow(hero, Collider).radius + 0.4 - 1e-6);

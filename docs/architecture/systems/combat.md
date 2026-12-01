@@ -58,18 +58,21 @@
                  mitigate(r) = r ≥ 0 ? 100 / (100 + r) : 2 − 100 / (100 − r)
 6. shields absorb (soonest-expiring first) → emit shieldAbsorbed
 7. hp −= remaining; DamageLog.push; emit damageDealt
-8. if isAttack && source.lifesteal > 0 → HealService.apply(source, dealt × lifesteal)
+8. vampirism (the source's LIVE abilityVamp / lifesteal when the damage lands, only if HP was removed):
+   if ctx.trace[0].kind == 'ability' → HealService.apply(source, dealt × abilityVamp)
+   if isAttack                        → HealService.apply(source, dealt × lifesteal)
 9. fire triggers: source.onDamageDealt, target.onDamageTaken, (isAttack) source.onAttackHit   → may enqueue effects
 10. if hp ≤ 0 and not already dying → mark `Dying { killer: source }` (DeathSystem handles it in phase `death`)
 ```
 
 - Damage types: `'physical' | 'magic' | 'true'`.
 - `mitigate` is a pure function, tested in isolation.
-- `HealService.apply`: skips dead units, clamps to `maxHp`, emits `healed` (score counts healing on allies).
+- `HealService.apply(ctx, target, amount): number` is the only HP increaser (per-tick regeneration aside). It returns the HP actually restored and emits `healed { source, target, amount, origin, trace }`. It restores nothing (and emits nothing) for a missing or full-health target, a dead or dying one (`isAliveNow`), or an amount that is NaN, infinite, zero or negative. Heals clamp to `maxHp`.
+- **Vampirism (M7):** *ability damage* means the effect chain started with an ability (the trace's root kind is `ability`), so a status pulse or trigger rooted in an ability counts, and one rooted in an attack uses `lifesteal`. A vamp heal's trace is the hit's trace plus a `vamp:abilityVamp` or `vamp:lifesteal` step. Both stats are the source's **live** values at the moment the damage lands, not the cast-time `ctx.sourceStats` snapshot (unlike crit and amp), because Ravenous scales with current missing HP and R pulses last seconds. A despawned source heals nothing (no throw), and a dead one cannot be healed. The `heal` effect (`{ type: 'heal', amount, to?: 'target' | 'source' }`) goes through the same service ([abilities](abilities.md)).
 - **Kill credit:** `Dying.killer` is the last damaging **unit**. Summons credit their owner, and damage from areas and projectiles credits their `source`. Boss participation is computed from the `DamageLog` share ([match-director score](match-director.md#score)).
 
 ## Death (phase `death`, summary; rewards in [progression](progression.md))
-**As built (M4):** creeps are removed through the shared `despawnUnit`; a kill by a hero-team unit grants the victim's `bounty.xp` once (overkill in one tick still dies once). Heroes get `Dead { respawnAt }` (synced), stay in the world hidden and out of every query (`isActive`), and `RespawnSystem` (phase `director`) brings them back after `RESPAWN_SECONDS` at a free spot near a spawn point, at full hp and mana. This replaces "dead until Prep" until rounds exist.
+**As built (M4):** creeps are removed through the shared `despawnUnit`; a kill by a hero-team unit grants the victim's `bounty.xp` once (overkill in one tick still dies once). Heroes get `Dead { respawnAt }` (synced), stay in the world hidden and out of every query (`isActive`), and `RespawnSystem` (phase `director`) brings them back after `RESPAWN_SECONDS` at a free spot near a spawn point, at full hp. This replaces "dead until Prep" until rounds exist.
 
 `DeathSystem`: for each unit with `Dying`:
 - emit `unitDied`

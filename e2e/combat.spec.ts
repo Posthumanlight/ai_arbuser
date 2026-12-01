@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { debugSend, heroStats, joinAndWait, ownDead, screenPos, teamXp, units, type UnitInfo } from './helpers';
+import { debugSend, heroStats, joinAndWait, ownDead, qCooldown, screenPos, teamXp, units, type UnitInfo } from './helpers';
 
 const POST = 'unit.training-post';
 const POST_HP = 220;
@@ -77,8 +77,8 @@ test.describe('combat (mobile)', () => {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [c] });
     for (let i = 1; i <= 6; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: c.x - i * 25, y: c.y }] });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    // The cast costs 30 mana (regen 3/s): the dev stat panel's mana drops.
-    await expect.poll(async () => (await heroStats(page))?.mp ?? 300, { timeout: 3_000 }).toBeLessThan(285);
+    // Arc Bolt is free (ADR 0014): the cast shows as its cooldown starting (synced abilityCooldowns).
+    await expect.poll(async () => (await qCooldown(page))?.startedAt ?? 0, { timeout: 3_000 }).toBeGreaterThan(0);
   });
 
   test('a tap on an enemy focuses it', async ({ page }) => {

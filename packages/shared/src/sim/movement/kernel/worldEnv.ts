@@ -2,9 +2,10 @@ import type { EntityId, World } from '../../../ecs';
 import type { ZoneId, ZoneShape } from '../../../data/maps/types';
 import { Collider, Motion, Position, Zone } from '../../components/core';
 import type { SimServices } from '../../context';
+import { isPhasing } from '../../status/ccFlags';
 import { NeighbourFill, type MovementEnv, type NeighbourBuf } from './env';
 
-/** Server MovementEnv over the ECS world + spatial hash. */
+/** Server MovementEnv over the ECS world + spatial hash. Phasing units (CcFlags) are skipped both ways. */
 export function createWorldEnv(world: World, services: SimServices): MovementEnv {
   const near: EntityId[] = [];
   const fill = new NeighbourFill(); // keeps the nearest when more units than the buffer holds
@@ -12,11 +13,18 @@ export function createWorldEnv(world: World, services: SimServices): MovementEnv
     obstacles: services.obstacles,
     zoneShape: (zone: ZoneId): ZoneShape | undefined => services.zones.get(zone),
     neighbours(x, y, reach, zone, self, out: NeighbourBuf) {
+      fill.begin(out, x, y);
+      // Phasing ignores unit collision both ways: a phasing unit has no neighbours and is nobody's neighbour.
+      // The lookups run only while some unit phases (CcFlagsSystem's count): usually none does.
+      const anyPhasing = services.ccCounts.phasing > 0;
+      if (anyPhasing && isPhasing(world, self as EntityId)) {
+        fill.end();
+        return;
+      }
       const spatial = services.spatial;
       spatial.queryCircle(x, y, reach + spatial.maxRadius, near);
-      fill.begin(out, x, y);
       for (const other of near) {
-        if (other === self || world.get(other, Zone)?.zone !== zone) continue;
+        if (other === self || world.get(other, Zone)?.zone !== zone || (anyPhasing && isPhasing(world, other))) continue;
         const q = world.getOrThrow(other, Position);
         const slot = fill.claim(q.x, q.y);
         if (slot < 0) continue;

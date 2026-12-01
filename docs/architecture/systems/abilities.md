@@ -3,13 +3,16 @@
 > **Phases:** `casting` (`CastSystem`), `effects` (`EffectResolveSystem`) · **Location:** `shared/src/sim/abilities/`, `shared/src/sim/effects/`
 > **Rules:** [design/heroes.md](../../design/heroes.md#kit-structure) · **Decisions:** [ADR 0005](../../adr/0005-data-driven-effect-pipeline.md), [ADR 0008](../../adr/0008-team-xp-level-scaled-abilities.md)
 
-> **Status (M4):** built: `AbilityDef` data, `Scalar`/`evaluateScalar`, `validateCast` (shared by server and HUD), `CastSystem` (mana, cooldown with haste, cast time, aim: direction to the clicked point, the facing when the point is on the caster, clamped to range), the effect queue with handlers `damage`, `spawnProjectile`, `select`, and the target toolkit (`selectTargets` circle/cone/line with sort and max, `countTargets`, `firstOnRay`). Demo ability: Arc Bolt (Q). *Planned:* unit targeting, channels, statuses, areas, motion, triggers, scripts.
+> **Status (M4):** built: `AbilityDef` data, `Scalar`/`evaluateScalar`, `validateCast` (shared by server and HUD), `CastSystem` (resource cost via `ResourceService`, cooldown with haste, cast time, aim: direction to the clicked point, the facing when the point is on the caster, clamped to range), the effect queue with handlers `damage`, `spawnProjectile`, `select`, and the target toolkit (`selectTargets` circle/cone/line with sort and max, `countTargets`, `firstOnRay`). Demo ability: Arc Bolt (Q). *Planned:* unit targeting, channels, statuses, areas, motion, triggers, scripts.
 
 > **Status (M5):**
 > - `EffectContext` carries `trace` (root cause first; `origin` is its last step) and `deriveContext(parent, origin, …)` builds trigger and status steps (`formatTrace` prints `kind:id > …`).
 > - `Scalar.targetRatios` scale by the **target's** live final stats when the effect resolves (`{ targetRatios: { maxHp: 0.1 } }` = 10% of the target's max HP); the registry allows them only in damage amounts.
 > - New effect `applyStatus { status, to? }`; `onCast` fires on cast completion.
+> - **M7:** new effect `heal { amount: Scalar, to?: 'target' | 'source' }` (default: the context target) applied through `HealService`; the registry validates its amount (no `targetRatios`).
 > - The registry validates every effect tree (abilities, status pulses, trigger effects) with one recursive walk, including `applyStatus` status ids.
+> - **M7:** `Scalar.selfRatios` (`hpFrac`, `missingHpFrac`) scale by the HP state of the unit **holding** a status; the registry allows them only in status modifier values ([status-effects](status-effects.md#dynamic-modifiers)). `evaluateScalar` stays the one evaluator.
+> - **M7:** `canInteract` also requires the unit to be **targetable** (`TargetEnv.targetable`, from `CcFlags`), except for the seeker itself: an `untargetable` unit leaves every other unit's selections (circle, cone, line, first-on-ray, auto-acquire, attack orders, creep brains).
 
 ## Purpose
 One data-driven model for **everything that does something**:
@@ -37,7 +40,7 @@ interface AbilityDef {
   unlockLevel?: number;               // team level required (R: 5); default 1
   targeting: TargetingDef;
   range: Scalar;
-  cost?: Scalar;                      // mana
+  cost?: { resource: string; amount: Scalar };  // hero-specific resource (ADR 0014); omitted = free
   cooldown: Scalar;                   // seconds → ticks; abilityHaste applied when set
   castTime?: number;                  // seconds; 0 = instant
   channel?: { duration: number; interruptible: boolean; tickEffects?: EffectDef[]; interval?: number };
@@ -79,7 +82,7 @@ interface TargetFilter {
    - `canCast`
    - not already casting (unless the new ability is `instant`)
    - ready (`readyAt ≤ tick`)
-   - mana ≥ cost
+   - `ResourceService.canPay` for the cost (rejection `resource`); no cost = always payable
    - target matches the filter and `canInteract` (team, zone, targetable)
    - in range (+ a small leeway)
 
@@ -107,7 +110,6 @@ type EffectDef =
   // HP / resources
   | { type: 'damage'; amount: Scalar; damageType: DamageType; isAttack?: boolean }
   | { type: 'heal'; amount: Scalar }
-  | { type: 'restoreMana'; amount: Scalar }
   | { type: 'shield'; amount: Scalar; duration: number }
   // statuses
   | { type: 'applyStatus'; status: StatusId; duration?: Scalar; stacks?: number }
@@ -155,7 +157,7 @@ Every selector applies `canInteract(source, unit, filter)`: team, **same zone**,
   };
   ```
 - `EffectApi` (ISP), given to handlers:
-  - `damage`, `heal`, `restoreMana`, `addShield`, `applyStatus`, `dispel`
+  - `damage`, `heal`, `addShield`, `applyStatus`, `dispel`
   - `startForcedMotion`, `spawnProjectile`, `spawnArea`, `summon`
   - `select`, `stat`, `enqueue`, `rng`
 

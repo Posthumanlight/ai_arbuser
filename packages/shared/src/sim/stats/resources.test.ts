@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { CHASER_UNIT } from '../../data/units/chaser';
 import { createTestWorld } from '../../testing/createTestWorld';
-import { Health, Mana } from '../components/core';
+import { Health, HeroResource } from '../components/core';
 import { DT } from '../phases';
 
-describe('health, mana and regen', () => {
+describe('health and regen (no mana)', () => {
   it('spawn at full', () => {
     const t = createTestWorld();
     const hero = t.spawn({ x: 0, y: 0 });
     const chaser = t.sim.spawnUnit(CHASER_UNIT.id, { at: { x: 6, y: 0 }, zone: 'arena', team: 'enemies' });
     expect(t.sim.world.getOrThrow(hero, Health).hp).toBe(600);
-    expect(t.sim.world.getOrThrow(hero, Mana).mp).toBe(300);
+    expect(t.sim.world.has(hero, HeroResource)).toBe(false);
     expect(t.sim.world.getOrThrow(chaser, Health).hp).toBe(220);
-    expect(t.sim.world.has(chaser, Mana)).toBe(false);
+    expect(t.sim.world.has(chaser, HeroResource)).toBe(false);
   });
 
   it('level-up heals by the max-HP delta', () => {
@@ -45,13 +45,5 @@ describe('health, mana and regen', () => {
     expect(h.hp).toBe(600);
     t.step(1);
     expect(h.hp).toBe(600);
-  });
-
-  it('mana regen', () => {
-    const t = createTestWorld();
-    const hero = t.spawn({ x: 0, y: 0 });
-    t.sim.world.getOrThrow(hero, Mana).mp = 0;
-    t.step(20);
-    expect(t.sim.world.getOrThrow(hero, Mana).mp).toBeCloseTo(3, 5);
   });
 });

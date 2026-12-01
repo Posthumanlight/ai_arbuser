@@ -15,12 +15,13 @@ export interface NetEntityLike {
   unitKind?: { kind: string; defId: string } & Record<string, unknown>;
   visual?: { visualId: string } & Record<string, unknown>;
   team?: { team: string } & Record<string, unknown>;
-  unitStats?: { maxHp: number; maxMana: number; moveSpeed: number; attackRange: number } & Record<string, unknown>;
+  unitStats?: { maxHp: number; moveSpeed: number; attackRange: number } & Record<string, unknown>;
   dead?: { respawnAt: number } & Record<string, unknown>;
+  ccFlags?: { targetable: boolean; phasing: boolean } & Record<string, unknown>;
   abilityCooldowns?: { qId: string; qReadyAt: number; qStartedAt: number } & Record<string, unknown>;
   projectileView?: { radius: number } & Record<string, unknown>;
   health?: { hp: number } & Record<string, unknown>;
-  mana?: { mp: number } & Record<string, unknown>;
+  heroResource?: { id: string; cur: number; max: number } & Record<string, unknown>;
   wallet?: { gold: number } & Record<string, unknown>;
   inventory?: { s0: string; s1: string; s2: string; s3: string; s4: string; s5: string } & Record<string, unknown>;
   /** Only on the match singleton (no position). */

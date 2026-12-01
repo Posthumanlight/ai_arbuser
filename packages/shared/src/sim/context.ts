@@ -11,7 +11,9 @@ import type { OccupancyGrid } from './movement/occupancy';
 import type { SpatialHash } from './movement/spatialHash';
 import type { SimPhase } from './phases';
 import type { StatService } from './stats/statService';
+import type { ResourceService } from './resources/resourceService';
 import type { DamageService } from './combat/damageService';
+import type { HealService } from './combat/healService';
 import type { EffectQueue } from './effects/effectQueue';
 import type { TargetEnv } from './targeting/targetEnv';
 import type { ProgressService } from './progression/progressService';
@@ -23,6 +25,7 @@ import type { ItemService } from './items/itemService';
 import type { ShopRules } from './items/shopRules';
 import type { ShopRequests } from './items/shopSystem';
 import type { MatchService } from './match/matchService';
+import type { CcFlagCounts } from './status/ccFlags';
 
 export interface SimServices {
   readonly nav: NavGrid;
@@ -40,8 +43,12 @@ export interface SimServices {
   readonly obstacles: readonly CircleObstacle[];
   /** The only writer of final stats; consumers should type against ReadonlyStats. */
   readonly stats: StatService;
+  /** The only writer of hero resources (ADR 0014): checks, pays, regenerates. */
+  readonly resources: ResourceService;
   /** Effect requests waiting for the `effects` phase. */
   readonly effects: EffectQueue;
+  /** The only HP increaser (regeneration aside). */
+  readonly heal: HealService;
   /** The only HP reducer. */
   readonly damage: DamageService;
   /** Target selection over the world (spatial hash broadphase). */
@@ -62,6 +69,8 @@ export interface SimServices {
   readonly shopRequests: ShopRequests;
   /** The match phases (sandbox: inert). */
   readonly match: MatchService;
+  /** Units per CcFlags state, counted by CcFlagsSystem: collision skips its phasing lookups while none phase. */
+  readonly ccCounts: CcFlagCounts;
 }
 
 /** Everything a system may depend on (DIP: no globals, all injected). */

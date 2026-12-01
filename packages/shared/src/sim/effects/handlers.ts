@@ -5,12 +5,14 @@ import { statIndex, type StatKey } from '../stats/stats';
 import type { TargetQuery } from '../targeting/selectTargets';
 import type { TargetSelector } from '../targeting/types';
 import type { EffectContext } from './context';
-import type { ApplyStatusEffect, DamageEffect, EffectDef, SpawnProjectileEffect } from './types';
+import type { ApplyStatusEffect, DamageEffect, EffectDef, HealEffect, SpawnProjectileEffect } from './types';
 
 /** What effect handlers may do (ISP): they never touch the World directly. */
 export interface EffectApi {
   /** Applies a damage effect to `target`; returns the HP removed. */
   damage(ctx: EffectContext, target: EntityId, def: DamageEffect): number;
+  /** Applies a heal effect to `target`; returns the HP restored. */
+  heal(ctx: EffectContext, target: EntityId, def: HealEffect): number;
   /** Units chosen by a selector, written into `out`; returns the count. */
   select(ctx: EffectContext, selector: TargetSelector, out: EntityId[]): number;
   spawnProjectile(ctx: EffectContext, def: SpawnProjectileEffect): void;
@@ -57,6 +59,10 @@ const selected: EntityId[] = [];
 export const EFFECT_HANDLERS: { readonly [K in EffectDef['type']]: Handler<K> } = {
   damage(def, ctx, api) {
     if (ctx.target !== undefined) api.damage(ctx, ctx.target, def);
+  },
+  heal(def, ctx, api) {
+    const target = def.to === 'source' ? ctx.source : ctx.target;
+    if (target !== undefined) api.heal(ctx, target, def);
   },
   spawnProjectile(def, ctx, api) {
     api.spawnProjectile(ctx, def);

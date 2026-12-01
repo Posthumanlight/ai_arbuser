@@ -84,8 +84,8 @@ export function createAutoAttackSystem(): System {
     return seeker;
   };
 
-  const valid = (world: World, ctx: SimContext, e: EntityId, target: EntityId): boolean =>
-    isActive(world, target) && canInteract(ctx.services.targets, seekerFor(world, e), target, ENEMY);
+  /** A kept target must still pass canInteract (alive, same zone, enemy, targetable): else it is dropped. */
+  const valid = (world: World, ctx: SimContext, e: EntityId, target: EntityId): boolean => canInteract(ctx.services.targets, seekerFor(world, e), target, ENEMY);
 
   const acquire = (world: World, ctx: SimContext, e: EntityId, range: number): EntityId | null => {
     const p = world.getOrThrow(e, Position);

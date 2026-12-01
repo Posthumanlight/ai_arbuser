@@ -2,6 +2,8 @@ import type { EntityId } from '../ecs';
 import type { ArenaMapDef, ZoneId } from '../data/maps/types';
 import { buildRegistry } from '../data/registry';
 import { ABILITY_DEFS } from '../data/abilities';
+import { RESOURCE_DEFS } from '../data/resources';
+import type { ResourceDef } from '../data/resources/types';
 import { STATUS_DEFS } from '../data/statuses';
 import type { StatusDef } from '../data/statuses/types';
 import { ITEM_DEFS } from '../data/items';
@@ -40,6 +42,7 @@ export function createTestWorld(
     units?: readonly UnitDef[];
     abilities?: readonly AbilityDef[];
     statuses?: readonly StatusDef[];
+    resources?: readonly ResourceDef[];
     items?: readonly ItemDef[];
     shopRules?: ShopRules;
     /** `match` mode needs a map with team arenas (MATCH_MAP) and a round table. */
@@ -58,6 +61,7 @@ export function createTestWorld(
     data: buildRegistry({ units: [...stock, ...(o.units ?? [])], abilities: [...ABILITY_DEFS, ...(o.abilities ?? [])],
       statuses: [...STATUS_DEFS, ...(o.statuses ?? [])],
       items: [...ITEM_DEFS, ...(o.items ?? [])],
+      resources: [...RESOURCE_DEFS, ...(o.resources ?? [])],
       ...(o.rounds ? { rounds: o.rounds } : {}),
       map: o.map ?? OPEN_ARENA_MAP,
     }),

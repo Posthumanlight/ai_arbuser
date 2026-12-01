@@ -38,7 +38,7 @@ describe('resolvePurchase', () => {
   });
 
   it('a full inventory without components is rejected (slots)', () => {
-    const s = Array<string | null>(6).fill('item.runed-warhammer');
+    const s = Array<string | null>(6).fill('item.plated-vest');
     expect(resolvePurchase(s, CODEX, item)).toEqual({ ok: false, reason: 'slots' });
   });
 

@@ -72,6 +72,9 @@ describe('Cinder Codex (data-only item: passive status → trigger → burn stat
 
   it('a second hit refreshes the burn (one instance, expiry moved)', () => {
     const { t, post } = rig();
+    // The Codex now adds attack damage, so the post needs more HP to survive two bolts plus burns.
+    t.sim.stats.addModifier(post, { stat: 'maxHp', op: 'flat', value: 1000, source: 'test' });
+    t.step();
     castAt(t, P1, 4, 0);
     const first = run(t, 90);
     const firstExpiry = burnInstances(t, post)[0]!.expiresAt!;

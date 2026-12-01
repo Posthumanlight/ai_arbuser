@@ -19,6 +19,7 @@ data/
   scalar.ts             # Scalar + evaluateScalar (M4)
   combat.ts             # damage types, RESPAWN_SECONDS, effect depth/budget (M4)
   abilities/            # AbilityDef data (M4: arcBolt) + index (ABILITY_DEFS)
+  resources/            # ResourceDef data (ADR 0014; none ships yet) + index (RESOURCE_DEFS)
   economy.ts            # ECONOMY: inventory slots, sell ratio, max components, debug gold (M5)
   items/                # ItemDef data (M5: components.ts, advanced.ts) + index (ITEM_DEFS, shop order)
   statuses/             # StatusDef data (M5: cinderBurn, cinderCodexPassive) + index (STATUS_DEFS)
@@ -66,9 +67,11 @@ interface Scalar {
   base?: number;                             // flat part (default 0)
   perLevel?: number;                         // × level (team level for heroes, spawn round for enemies)
   ratios?: Partial<Record<StatKey, number>>; // × source's final stat
+  targetRatios?: Partial<Record<StatKey, number>>;              // × target's live final stat (damage amounts only, M5)
+  selfRatios?: Partial<Record<'hpFrac' | 'missingHpFrac', number>>; // × the status holder's HP state (status modifiers only, M7)
   min?: number; max?: number;                // clamps (required when perLevel < 0)
 }
-// value = clamp(base + perLevel × level + Σ ratio × stat, min, max)
+// value = clamp(base + perLevel × level + Σ ratio × stat + Σ targetRatio × targetStat + Σ selfRatio × holderState, min, max)
 evaluateScalar(s, { level, stats }): number
 ```
 - Used for damage, heal, shield, cooldown, cost, range, duration and anything else that scales. There is one evaluator (DRY).

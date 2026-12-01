@@ -4,7 +4,11 @@ import { isActive } from '../combat/life';
 
 const OFFSET = 32768;
 
-/** Uniform hash grid over unit positions. Rebuilt wholesale (cheap below ~500 units). */
+/**
+ * Uniform hash grid over unit positions. Rebuilt wholesale (cheap below ~500 units). It holds every active
+ * unit, phasing ones included: it is also the targeting broadphase, and a phasing unit can still be
+ * targeted. Collision skips phasing units in worldEnv.neighbours instead.
+ */
 export class SpatialHash {
   private readonly buckets = new Map<number, EntityId[]>();
   private readonly used: EntityId[][] = [];

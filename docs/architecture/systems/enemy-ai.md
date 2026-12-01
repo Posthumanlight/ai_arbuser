@@ -2,6 +2,7 @@
 
 > **Phase:** `ai` (`CreepBrainSystem`, `BossBrainSystem`, `AfkBrainSystem`) · **Location:** `shared/src/sim/ai/`
 > **Rules:** [design/enemies.md](../../design/enemies.md) · **Decision:** [ADR 0006](../../adr/0006-ai-fsm-and-behavior-trees.md)
+> **Status (M7):** `ChaserBrainSystem` keeps and picks targets through `canInteract` (filter: enemy heroes), so an `untargetable` hero is dropped on the creep's next think and re-acquired on the first think after it becomes targetable again; the flow field does not lead creeps to it meanwhile ([status-effects](status-effects.md#as-built-m7)).
 
 ## Purpose
 Decide what AI-controlled units *want* to do. AI **only writes `Intent`s**, the same format players send ([tick-pipeline](../tick-pipeline.md#intents)). Execution, validation, cooldowns and crowd control are handled by the regular systems, so AI can't cheat and needs no special rules (DRY).

@@ -13,6 +13,7 @@ export const STAT_KEYS = [
   'moveSpeed',
   'abilityHaste',
   'lifesteal',
+  'abilityVamp',
   'damageAmp',
   'damageReduction',
 ] as const;

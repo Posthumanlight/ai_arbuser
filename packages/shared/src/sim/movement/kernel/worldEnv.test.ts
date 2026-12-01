@@ -24,7 +24,7 @@ describe('createWorldEnv.neighbours', () => {
     world.flush();
     const spatial = new SpatialHash();
     spatial.rebuild(world);
-    const env = createWorldEnv(world, { spatial, zones: new Map(), obstacles: [] } as unknown as SimServices);
+    const env = createWorldEnv(world, { spatial, zones: new Map(), obstacles: [], ccCounts: { phasing: 0 } } as unknown as SimServices);
     const nb = createNeighbourBuf(64);
     env.neighbours(0, 0, 4, 'arena', self, nb);
     expect(nb.count).toBe(64);
