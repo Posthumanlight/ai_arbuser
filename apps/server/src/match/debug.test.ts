@@ -37,7 +37,7 @@ async function ticks(room: MatchRoom, n: number): Promise<void> {
 describe('debug tooling', () => {
   it('debug ignored without ARENA_DEBUG', async () => {
     delete process.env.ARENA_DEBUG;
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     a.send(DEBUG_MSG.spawnChasers, { n: 5 });
     a.send(DEBUG_MSG.viz, { on: true });
@@ -48,7 +48,7 @@ describe('debug tooling', () => {
 
   // Wall-clock budget: retried so a load spike from the parallel suite doesn't fail it; consistently slow spawning still does.
   it('spawn 100 chasers: no overlap, < 50 ms', { retry: 2 }, async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
     a.send(DEBUG_MSG.spawnChasers, { n: 100 });
@@ -67,7 +67,7 @@ describe('debug tooling', () => {
   });
 
   it('bad spawn payloads are dropped without disconnecting', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     for (const bad of [{ n: 0 }, { n: 201 }, { n: 1.5 }, { n: 'x' }, null, 7]) a.send(DEBUG_MSG.spawnChasers, bad);
     await ticks(room, 3);
@@ -78,7 +78,7 @@ describe('debug tooling', () => {
   });
 
   it('clear removes all chasers only', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     a.send(DEBUG_MSG.spawnChasers, { n: 10 });
     await ticks(room, 3);
@@ -90,7 +90,7 @@ describe('debug tooling', () => {
   });
 
   it('viz data contains own path after a click', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     const got: VizData[] = [];
     a.onMessage(DEBUG_MSG.vizData, (m: VizData) => got.push(m));
@@ -115,7 +115,7 @@ describe('debug tooling', () => {
   });
 
   it('debug:stats reaches every client without viz when ARENA_DEBUG is set', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     const got: { movementMs: number; stepMs: number }[] = [];
     a.onMessage(DEBUG_MSG.stats, (m: { movementMs: number; stepMs: number }) => got.push(m));
@@ -128,7 +128,7 @@ describe('debug tooling', () => {
 
   it('no debug:stats without ARENA_DEBUG', async () => {
     delete process.env.ARENA_DEBUG;
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     let n = 0;
     a.onMessage(DEBUG_MSG.stats, () => n++);

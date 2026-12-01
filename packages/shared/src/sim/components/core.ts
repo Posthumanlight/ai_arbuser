@@ -1,12 +1,14 @@
 import { defineComponent, type EntityId } from '../../ecs';
 import type { EffectContext } from '../effects/context';
 import type { ZoneId } from '../../data/maps/types';
+import type { HeroTeamId } from '../../data/teams';
 import type { Vec2 } from '../../math/vec2';
 import type { PlayerId } from '../intents/types';
 import type { Modifier } from '../stats/modifiers';
 import type { StatsData } from '../stats/stats';
 
-export type TeamId = 'heroes' | 'enemies';
+/** A player team (ADR 0013), creeps, or neutral. */
+export type TeamId = HeroTeamId | 'enemies';
 export type UnitKindId = 'hero' | 'creep' | 'boss';
 
 /**

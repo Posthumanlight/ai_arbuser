@@ -6,12 +6,11 @@ const item = (id: string) => ITEM_DEFS.find((i) => i.id === id)!;
 const status = (id: string) => STATUS_DEFS.find((s) => s.id === id)!;
 
 describe('item catalog', () => {
-  it('has the eight draft items, each named', () => {
+  it('has the seven draft items (no Mana Prism), each named', () => {
     expect(ITEM_DEFS.map((i) => i.id).sort()).toEqual(
       [
         'item.bastion-plate',
         'item.cinder-codex',
-        'item.mana-prism',
         'item.plated-vest',
         'item.quickened-band',
         'item.runed-warhammer',
@@ -21,10 +20,15 @@ describe('item catalog', () => {
     );
     for (const i of ITEM_DEFS) expect(i.name.length).toBeGreaterThan(0);
   });
-  it('Cinder Codex: 1100, built from Mana Prism + Vital Crystal, passive item.cinder-codex', () => {
+  it('Cinder Codex: 1100, built from Vital Crystal + Runed Warhammer, passive item.cinder-codex', () => {
     const c = item('item.cinder-codex');
     expect(c.cost).toBe(1100);
-    expect([...(c.components ?? [])].sort()).toEqual(['item.mana-prism', 'item.vital-crystal']);
+    expect([...(c.components ?? [])].sort()).toEqual(['item.runed-warhammer', 'item.vital-crystal']);
+    expect(c.modifiers).toEqual([
+      { stat: 'maxHp', op: 'flat', value: 150 },
+      { stat: 'attackDamage', op: 'flat', value: 12 },
+      { stat: 'abilityHaste', op: 'flat', value: 15 },
+    ]);
     expect(c.passive).toBe('item.cinder-codex');
   });
   it('Cinder burn: true damage, 10% target max HP every 1 s for 5 s, refresh per source', () => {

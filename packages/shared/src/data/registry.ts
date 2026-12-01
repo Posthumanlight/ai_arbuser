@@ -13,6 +13,9 @@ import { STATUS_DEFS } from './statuses';
 import type { StatusDef } from './statuses/types';
 import { TRIGGER_TYPES } from '../sim/triggers/types';
 import { INVENTORY_SYNC_FIELDS } from '../sim/items/inventory';
+import { POS_SYNC_RANGE } from '../net/sync';
+import { shapeBounds, shapesOverlap } from './maps/shapes';
+import type { RoundDef } from './rounds';
 import { isDecreasing, type Scalar } from './scalar';
 import { STAT_CLAMPS } from './stats';
 
@@ -182,6 +185,44 @@ function validateItems(items: readonly ItemDef[], statuses: ReadonlyMap<string, 
   return byId;
 }
 
+/**
+ * Rounds: known creep and boss units, spawn indexes that every arena has, positive counts, intervals and
+ * delays; boss rounds name a boss; exactly the last round is final (when there are rounds at all).
+ */
+function validateRounds(rounds: readonly RoundDef[], units: ReadonlyMap<string, UnitDef>, arenas: readonly { readonly spawnPoints: readonly unknown[] }[], errors: string[]): void {
+  if (rounds.length === 0) return;
+  const spawnCount = arenas.length > 0 ? Math.min(...arenas.map((z) => z.spawnPoints.length)) : 0;
+  const spawnOk = (where: string, i: number): void => {
+    if (!(Number.isInteger(i) && i >= 0 && i < spawnCount)) errors.push(`${where}: spawn index ${i} is outside the arena's ${spawnCount} spawn points`);
+  };
+  rounds.forEach((r, ri) => {
+    const at = `rounds[${ri}]`;
+    if (r.chunks.length === 0) errors.push(`${at}: needs at least one chunk`);
+    r.chunks.forEach((c, ci) => {
+      const cat = `${at}.chunks[${ci}]`;
+      if (!(c.delay > 0)) errors.push(`${cat}: delay must be > 0`);
+      if (c.groups.length === 0) errors.push(`${cat}: needs at least one group`);
+      c.groups.forEach((g, gi) => {
+        const gat = `${cat}.groups[${gi}]`;
+        if (!units.has(g.creep)) errors.push(`${gat}: unknown creep '${g.creep}'`);
+        if (!(Number.isInteger(g.count) && g.count > 0)) errors.push(`${gat}: count must be a positive integer`);
+        if (!(g.interval > 0)) errors.push(`${gat}: interval must be > 0`);
+        spawnOk(gat, g.spawn);
+      });
+    });
+    if (r.kind === 'boss') {
+      if (!r.boss) errors.push(`${at}: a boss round needs a boss`);
+      else {
+        if (!units.has(r.boss.unit)) errors.push(`${at}: unknown boss '${r.boss.unit}'`);
+        spawnOk(`${at}.boss`, r.boss.spawn);
+      }
+    }
+    const isLast = ri === rounds.length - 1;
+    if (isLast && !r.final) errors.push(`${at}: the last round must be final`);
+    if (!isLast && r.final) errors.push(`${at}: only the last round may be final`);
+  });
+}
+
 export interface DataRegistry {
   unit(id: string): UnitDef;
   units(): readonly UnitDef[];
@@ -193,6 +234,8 @@ export interface DataRegistry {
   items(): readonly ItemDef[];
   status(id: string): StatusDef;
   statuses(): readonly StatusDef[];
+  /** The match round table; empty for sandbox and unit-test registries. */
+  rounds(): readonly RoundDef[];
   map(): ArenaMapDef;
 }
 
@@ -203,6 +246,8 @@ export function buildRegistry(raw: {
   abilities?: readonly AbilityDef[];
   items?: readonly ItemDef[];
   statuses?: readonly StatusDef[];
+  /** Match rounds (server matches pass ROUNDS). Omitted: none (sandbox). */
+  rounds?: readonly RoundDef[];
 }): DataRegistry {
   const errors: string[] = [];
   const abilities = raw.abilities ?? ABILITY_DEFS;
@@ -239,6 +284,16 @@ export function buildRegistry(raw: {
     if (u.bounty?.gold !== undefined && !(Number.isInteger(u.bounty.gold) && u.bounty.gold >= 0)) errors.push(`${u.id}: bounty gold must be a non-negative integer`);
     byId.set(u.id, u);
   }
+  const zoneIds = new Set<string>();
+  raw.map.zones.forEach((z, i) => {
+    if (zoneIds.has(z.id)) errors.push(`map: duplicate zone id ${z.id}`);
+    zoneIds.add(z.id);
+    const b = shapeBounds(z.shape);
+    if (Math.max(Math.abs(b.x0), Math.abs(b.x1), Math.abs(b.y0), Math.abs(b.y1)) > POS_SYNC_RANGE) errors.push(`map: zone ${z.id} leaves the sync range ±${POS_SYNC_RANGE}`);
+    for (let j = 0; j < i; j++) if (shapesOverlap(raw.map.zones[j]!.shape, z.shape)) errors.push(`map: zones ${raw.map.zones[j]!.id} and ${z.id} overlap`);
+  });
+  const rounds = raw.rounds ?? [];
+  validateRounds(rounds, byId, raw.map.zones.filter((z) => z.id !== 'pvp'), errors);
   const grid = new NavGrid(raw.map);
   for (const z of raw.map.zones) {
     for (const p of z.spawnPoints) {
@@ -274,6 +329,7 @@ export function buildRegistry(raw: {
       return s;
     },
     statuses: () => statuses,
+    rounds: () => rounds,
     map: () => raw.map,
   };
 }

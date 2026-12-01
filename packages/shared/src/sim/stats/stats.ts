@@ -2,8 +2,6 @@
 export const STAT_KEYS = [
   'maxHp',
   'hpRegen',
-  'maxMana',
-  'manaRegen',
   'attackDamage',
   'abilityPower',
   'armor',

@@ -24,7 +24,9 @@ export function createDeathSystem(): System {
       for (const e of world.query(Dying).entities) dying.push(e);
       for (const e of dying) {
         const { killer, cause } = world.getOrThrow(e, Dying);
-        ctx.events.emit({ type: 'unitDied', unit: e, killer });
+        const kindC = world.get(e, UnitKind);
+        const def = kindC ? ctx.data.unit(kindC.defId) : undefined;
+        ctx.events.emit({ type: 'unitDied', unit: e, killer, kind: kindC?.kind ?? 'creep', defId: kindC?.defId ?? '', rank: def?.rank ?? 'normal' });
         // onKill's single fire point, before rewards; its effects resolve in the next effects phase.
         if (killer !== null && cause) ctx.services.triggers.fire('onKill', killer, e, cause, {});
         const kind = world.get(e, UnitKind);

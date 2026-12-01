@@ -7,19 +7,20 @@ import type { StatusDef } from '../data/statuses/types';
 import { ITEM_DEFS } from '../data/items';
 import type { ItemDef } from '../data/items/types';
 import type { ShopRules } from '../sim/items/shopRules';
+import type { RoundDef } from '../data/rounds';
 import type { AbilityDef } from '../sim/abilities/types';
 import { CHASER_UNIT } from '../data/units/chaser';
 import { DUMMY_UNIT } from '../data/units/dummy';
 import type { UnitDef } from '../data/units/types';
 import type { Vec2 } from '../math/vec2';
-import { Position } from '../sim/components/core';
+import { Position, type TeamId } from '../sim/components/core';
 import type { Intent, PlayerId, QueuedIntent } from '../sim/intents/types';
 import { createSimulation, type Simulation } from '../sim/simulation';
 import { OPEN_ARENA_MAP } from './fixtures';
 
 export interface TestWorld {
   readonly sim: Simulation;
-  spawn(at: Vec2, o?: { owner?: PlayerId; defId?: string; zone?: ZoneId }): EntityId;
+  spawn(at: Vec2, o?: { owner?: PlayerId; defId?: string; zone?: ZoneId; team?: TeamId }): EntityId;
   /** Queue an intent for the next step. */
   intent(player: PlayerId, i: Intent): void;
   /** Take (and clear) the queued intents — for tests that call sim.step directly. */
@@ -41,6 +42,9 @@ export function createTestWorld(
     statuses?: readonly StatusDef[];
     items?: readonly ItemDef[];
     shopRules?: ShopRules;
+    /** `match` mode needs a map with team arenas (MATCH_MAP) and a round table. */
+    mode?: 'sandbox' | 'match';
+    rounds?: readonly RoundDef[];
     map?: ArenaMapDef;
     combat?: boolean;
   } = {},
@@ -49,10 +53,12 @@ export function createTestWorld(
   const sim = createSimulation({
     seed: o.seed ?? 1,
     ...(o.shopRules ? { shopRules: o.shopRules } : {}),
+    ...(o.mode ? { mode: o.mode } : {}),
     // Default: the demo arena without pillars, so mechanics tests are independent of the layout.
     data: buildRegistry({ units: [...stock, ...(o.units ?? [])], abilities: [...ABILITY_DEFS, ...(o.abilities ?? [])],
       statuses: [...STATUS_DEFS, ...(o.statuses ?? [])],
       items: [...ITEM_DEFS, ...(o.items ?? [])],
+      ...(o.rounds ? { rounds: o.rounds } : {}),
       map: o.map ?? OPEN_ARENA_MAP,
     }),
   });
@@ -66,7 +72,7 @@ export function createTestWorld(
   return {
     sim,
     spawn: (at, s = {}) =>
-      sim.spawnUnit(s.defId ?? DUMMY_UNIT.id, { at, zone: s.zone ?? 'arena', team: 'heroes', ...(s.owner ? { owner: s.owner } : {}) }),
+      sim.spawnUnit(s.defId ?? DUMMY_UNIT.id, { at, zone: s.zone ?? 'arena', team: s.team ?? 'team1', ...(s.owner ? { owner: s.owner } : {}) }),
     intent: (player, intent) => {
       queued.push({ player, seq: seq++, intent });
     },

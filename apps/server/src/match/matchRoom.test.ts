@@ -77,7 +77,7 @@ async function holdStick(room: MatchRoom, input: InputHandle<MoveInputLike>, dx:
 
 describe('MatchRoom', () => {
   it('each join spawns a unit owned by that session', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     const b = await colyseus.connectTo(room);
     await ticks(room, 1);
@@ -87,7 +87,7 @@ describe('MatchRoom', () => {
   });
 
   it('click moves the unit', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     const b = await colyseus.connectTo(room);
     await b.waitForInitialState();
@@ -100,7 +100,7 @@ describe('MatchRoom', () => {
   });
 
   it('joystick input moves the unit', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await a.waitForInitialState();
     const before = posOf(ownedBy(room.state, a.sessionId));
@@ -111,7 +111,7 @@ describe('MatchRoom', () => {
   });
 
   it('releasing the stick stops the unit', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await a.waitForInitialState();
     const input = moveInput(a);
@@ -124,7 +124,7 @@ describe('MatchRoom', () => {
   });
 
   it('a held stick stops on its own when packets stop (auto-release)', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await a.waitForInitialState();
     await holdStick(room, moveInput(a), 1, 0, 6);
@@ -137,7 +137,7 @@ describe('MatchRoom', () => {
   });
 
   it('an input burst is collapsed: backlog stays bounded and the latest stick vector applies within 2 ticks', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await a.waitForInitialState();
     const input = moveInput(a);
@@ -168,7 +168,7 @@ describe('MatchRoom', () => {
   });
 
   it('a server stall (catch-up steps) does not falsely auto-release a held stick', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await a.waitForInitialState();
     const input = moveInput(a);
@@ -193,7 +193,7 @@ describe('MatchRoom', () => {
   });
 
   it('sanitize clamps dx = 5 to 1', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await a.waitForInitialState();
     const input = moveInput(a);
@@ -207,7 +207,7 @@ describe('MatchRoom', () => {
   });
 
   it('the server acks every consumed input (lastProcessed catches up with sentCount)', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await a.waitForInitialState();
     const input = moveInput(a);
@@ -223,7 +223,7 @@ describe('MatchRoom', () => {
   });
 
   it('client leave removes its entity from both server state and the other client', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     const b = await colyseus.connectTo(room);
     await b.waitForInitialState();
@@ -237,7 +237,7 @@ describe('MatchRoom', () => {
   });
 
   it('patches are driven by the sim tick: every patch advances the tick by exactly 1', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await a.waitForInitialState();
     // Recorded inside onStateChange: catch-up steps can deliver two patches back to back, which a
@@ -250,7 +250,7 @@ describe('MatchRoom', () => {
   });
 
   it('the sim steps at TICK_RATE (the fixed timestep is not starved by an idle clock interval)', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await a.waitForInitialState();
     const t0 = performance.now();
@@ -261,14 +261,14 @@ describe('MatchRoom', () => {
     expect(rate).toBeLessThan(TICK_RATE * 1.2);
   });
 
-  it('6th client join is rejected', async () => {
+  it('13th client join is rejected (4 teams × 3)', async () => {
     const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
-    for (let i = 0; i < 5; i++) await colyseus.connectTo(room);
+    for (let i = 0; i < 12; i++) await colyseus.connectTo(room);
     await expect(colyseus.connectTo(room)).rejects.toThrow();
   });
 
   it('malformed input never kicks the client', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await a.waitForInitialState();
     const input = moveInput(a);

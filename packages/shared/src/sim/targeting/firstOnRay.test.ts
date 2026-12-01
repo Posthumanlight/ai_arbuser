@@ -17,7 +17,7 @@ function setup(map = OPEN_ARENA_MAP) {
     return createWorldTargetEnv(t.sim.world, t.sim.services);
   };
   const ray = (over: Partial<RayQuery> = {}): RayQuery => ({
-    seeker: { self: hero, team: 'heroes', zone: 'arena' },
+    seeker: { self: hero, team: 'team1', zone: 'arena' },
     filter: { team: 'enemy' },
     x: 0,
     y: 0,

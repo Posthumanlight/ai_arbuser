@@ -6,13 +6,19 @@ import {
   ECONOMY,
   GAME_MSG,
   HERO_TRACE_LIMIT,
+  LOBBY_MSG,
   MAX_COMMANDS_PER_TICK,
   Owner,
+  Team,
+  Zone,
+  isHeroTeam,
+  teamArena,
   SERVER_MSG,
   MOVE_INPUT_MAX_BACKLOG,
   TICK_RATE,
   sanitizeMoveInput,
   type EntityId,
+  type HeroTeamId,
   type MoveInputLike,
   type PlayerId,
   type QueuedIntent,
@@ -21,6 +27,7 @@ import {
 } from '@arena/shared';
 import type { MatchStateLike } from '../sync/buildNetSchemas';
 import type { SyncAdapter } from '../sync/SyncAdapter';
+import { ViewManager } from '../sync/viewManager';
 import { MovementTimer } from './movementTimer';
 import { createMatch } from './createMatch';
 import { buildVizData, clearChasers, isDebugEnabled, parseSpawnCount, spawnChasers, spawnPosts } from './debug';
@@ -28,16 +35,22 @@ import { parseCast } from './castMessage';
 import { parseBuy, parseSell } from './shopMessage';
 import { addDebugModifier, buildHeroStats, clearDebugModifiers, grantDebugLevel, hurtHero, parseModPreset } from './debugStats';
 import { InputAdapter } from './inputAdapter';
+import { Lobby, parsePick } from './lobby';
 import { MoveInput } from './moveInputSchema';
 
 const VIZ_INTERVAL_TICKS = 10; // 500 ms
 const EMA_ALPHA = 0.1;
 const STATS_INTERVAL_TICKS = 10; // 500 ms
+const EMPTY_ZONES: ReadonlySet<string> = new Set();
 const ARENA_SPAWNS = ARENA_MAP.zones.find((z) => z.id === 'arena')!.spawnPoints;
+
+/** Room lifecycle: a lobby until the host starts, then the match; a sandbox room is free play from the start. */
+type RoomPhase = 'waiting' | 'playing' | 'sandbox';
 
 /** One match. Thin by design: networking in, sim step, sync out (SRP). */
 export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLike }> {
-  override maxClients = 5;
+  /** 4 teams × 3 (ADR 0013). */
+  override maxClients = 12;
   /**
    * Patches are sent from tick() — exactly one per sim tick — so clients can time samples by tick.
    * setFixedTimestep does not patch by itself; each patch also carries the input ack (TIMED prefix).
@@ -60,6 +73,9 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
   private adapter!: SyncAdapter;
   private readonly units = new Map<string, EntityId>();
   private readonly moveAdapters = new Map<string, InputAdapter>();
+  private readonly lobby = new Lobby();
+  private views!: ViewManager;
+  private roomPhase: RoomPhase = 'waiting';
   /** Room clock time of the previous step; equal on catch-up steps (see collectMoveInputs). */
   private lastStepClockMs = Number.NaN;
   private joins = 0;
@@ -128,6 +144,23 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
       const hero = this.units.get(client.sessionId);
       if (this.debug && hero !== undefined) this.sim.services.rewards.grantGold(hero, ECONOMY.debugGold, 'debug');
     },
+    [LOBBY_MSG.pick]: (client: Client, raw: unknown) => {
+      const slot = parsePick(raw);
+      if (slot === null) {
+        this.droppedMessages++;
+        return;
+      }
+      if (this.roomPhase !== 'waiting') return;
+      this.lobby.pick(client.sessionId, slot);
+      if (this.lobby.isFull()) this.startMatch();
+      else this.broadcastLobby();
+    },
+    [LOBBY_MSG.start]: (client: Client) => {
+      if (this.roomPhase === 'waiting' && this.lobby.canStart(client.sessionId)) this.startMatch();
+    },
+    [DEBUG_MSG.skipPhase]: () => {
+      if (this.debug) this.sim.services.match.skipPhase();
+    },
     [DEBUG_MSG.spawnChasers]: (_client: Client, raw: unknown) => {
       if (!this.debug) return;
       const n = parseSpawnCount(raw);
@@ -136,7 +169,7 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
         return;
       }
       const t0 = performance.now();
-      spawnChasers(this.sim, n);
+      spawnChasers(this.sim, n, this.units.get(_client.sessionId));
       this.lastDebugSpawnMs = performance.now() - t0;
     },
     [DEBUG_MSG.spawnPosts]: (client: Client) => {
@@ -152,8 +185,9 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
       if (on) this.viz.add(client.sessionId);
       else this.viz.delete(client.sessionId);
     },
-    [DEBUG_MSG.grantLevel]: () => {
-      if (this.debug) grantDebugLevel(this.sim);
+    [DEBUG_MSG.grantLevel]: (client: Client) => {
+      const hero = this.units.get(client.sessionId);
+      if (this.debug && hero !== undefined) grantDebugLevel(this.sim, hero);
     },
     [DEBUG_MSG.modifier]: (client: Client, raw: unknown) => {
       if (!this.debug) return;
@@ -175,12 +209,15 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
     },
   };
 
-  override onCreate(): void {
+  override onCreate(options?: { sandbox?: unknown }): void {
     this.debug = isDebugEnabled();
-    const match = createMatch((Math.random() * 2 ** 31) | 0, this.debug ? this.movementTimer.systems : []);
+    // Sandbox: harmless free play for practice, development and tests; quick match never routes there.
+    this.roomPhase = options?.sandbox === true ? 'sandbox' : 'waiting';
+    const match = createMatch((Math.random() * 2 ** 31) | 0, this.debug ? this.movementTimer.systems : [], this.roomPhase === 'sandbox' ? 'sandbox' : 'match');
     this.sim = match.sim;
     this.adapter = match.adapter;
     this.setState(match.state);
+    this.views = new ViewManager(this.sim.world, match.state);
     this.setFixedTimestep(() => this.tick(), TICK_RATE);
     // Colyseus 0.18.30: with patchRate null and no loop yet (true during __init), the room starts a
     // 16 ms `clock.tick()` interval. It steals setFixedTimestep's measured delta, so the accumulator
@@ -189,24 +226,72 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
   }
 
   override onJoin(client: Client): void {
-    const at = ARENA_SPAWNS[this.joins++ % ARENA_SPAWNS.length]!;
-    const e = this.sim.spawnUnit(DUMMY_UNIT.id, { at, zone: 'arena', team: 'heroes', owner: client.sessionId as PlayerId });
-    this.units.set(client.sessionId, e);
+    if (this.roomPhase === 'playing') throw new Error('the match has started');
     this.moveAdapters.set(client.sessionId, new InputAdapter());
-    this.adapter.apply(this.sim.tick);
+    if (this.roomPhase === 'sandbox') {
+      const at = ARENA_SPAWNS[this.joins++ % ARENA_SPAWNS.length]!;
+      const e = this.sim.spawnUnit(DUMMY_UNIT.id, { at, zone: 'arena', team: 'team1', owner: client.sessionId as PlayerId });
+      this.units.set(client.sessionId, e);
+      this.sync(this.sim.tick);
+      return;
+    }
+    this.lobby.join(client.sessionId);
+    this.sync(this.sim.tick);
+    this.broadcastLobby();
   }
 
   override onLeave(client: Client): void {
     const e = this.units.get(client.sessionId);
-    if (e !== undefined) {
+    if (e !== undefined && this.roomPhase === 'sandbox') {
       this.sim.despawn(e);
       this.heroTraces.delete(e);
+    }
+    // In a match the hero stays (it holds position and auto-attacks in range); its team plays on.
+    if (this.roomPhase === 'waiting') {
+      this.lobby.leave(client.sessionId);
+      this.broadcastLobby();
     }
     this.units.delete(client.sessionId);
     this.moveAdapters.delete(client.sessionId);
     this.viz.delete(client.sessionId);
+    this.views.drop(client.sessionId);
     this.commandsThisTick.delete(client.sessionId);
-    this.adapter.apply(this.sim.tick);
+    this.sync(this.sim.tick);
+  }
+
+  /** Sim → Colyseus state, then each client's view (interest management by zone). */
+  private sync(tick: number): void {
+    this.adapter.apply(tick);
+    this.views.apply(this.clients, (id) => this.zonesFor(id));
+  }
+
+  /** What a client may see: everything in a sandbox; in a match its hero's zone and its team's arena (none before it has a hero). */
+  private zonesFor(sessionId: string): ReadonlySet<string> | null {
+    if (this.roomPhase === 'sandbox') return null;
+    const hero = this.units.get(sessionId);
+    if (hero === undefined) return EMPTY_ZONES;
+    const zones = new Set<string>();
+    const zone = this.sim.world.get(hero, Zone)?.zone;
+    if (zone !== undefined) zones.add(zone);
+    const team = this.sim.world.get(hero, Team)?.team;
+    if (team !== undefined && isHeroTeam(team)) zones.add(teamArena(team));
+    return zones;
+  }
+
+  /** Lobby → match: every slot holder gets a hero in its team's arena; the room locks. */
+  private startMatch(): void {
+    // Lobby ids are Colyseus session ids, which are the sim's player ids.
+    const heroes = this.sim.startMatch(this.lobby.rosters() as Partial<Record<HeroTeamId, readonly PlayerId[]>>);
+    for (const [player, e] of heroes) this.units.set(player, e);
+    this.roomPhase = 'playing';
+    void this.lock();
+    this.sync(this.sim.tick);
+    this.broadcastLobby();
+  }
+
+  /** The lobby view for everyone (slots hold session ids; phase tells the client to leave the lobby). */
+  private broadcastLobby(): void {
+    this.broadcast(SERVER_MSG.lobbyState, { ...this.lobby.view(), phase: this.roomPhase });
   }
 
   /** A throwing handler must not take the match down: log and carry on. */
@@ -224,7 +309,7 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
     const t0 = this.debug ? performance.now() : 0;
     const res = this.sim.step(inbox);
     if (this.debug) this.stepMsEma += (performance.now() - t0 - this.stepMsEma) * EMA_ALPHA;
-    this.adapter.apply(res.tick);
+    this.sync(res.tick);
     this.broadcastPatch();
     this.reportShopRejections(res.events);
     if (this.debug) this.recordTraces(res.events);

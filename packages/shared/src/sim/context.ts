@@ -1,7 +1,7 @@
 import type { World } from '../ecs';
 import type { DataRegistry } from '../data/registry';
 import type { CircleObstacle, ZoneId, ZoneShape } from '../data/maps/types';
-import type { EventSink } from './events';
+import type { EventSink, SimEvent } from './events';
 import type { QueuedIntent } from './intents/types';
 import type { AiCommandQueue } from './ai/commandQueue';
 import type { FlowFields } from './movement/flowField';
@@ -22,6 +22,7 @@ import type { RewardService } from './economy/rewardService';
 import type { ItemService } from './items/itemService';
 import type { ShopRules } from './items/shopRules';
 import type { ShopRequests } from './items/shopSystem';
+import type { MatchService } from './match/matchService';
 
 export interface SimServices {
   readonly nav: NavGrid;
@@ -59,6 +60,8 @@ export interface SimServices {
   readonly shopRules: ShopRules;
   /** Buy/sell orders of this tick, ingested from intents. */
   readonly shopRequests: ShopRequests;
+  /** The match phases (sandbox: inert). */
+  readonly match: MatchService;
 }
 
 /** Everything a system may depend on (DIP: no globals, all injected). */
@@ -68,6 +71,8 @@ export interface SimContext {
   readonly rng: Rng;
   readonly data: DataRegistry;
   readonly events: EventSink;
+  /** This tick's events so far (read-only, for observers such as ScoreSystem). */
+  readonly eventLog: { pending(): readonly SimEvent[] };
   /** Intents received for this tick (validated in shape, not in rules). */
   readonly inbox: readonly QueuedIntent[];
   readonly services: SimServices;

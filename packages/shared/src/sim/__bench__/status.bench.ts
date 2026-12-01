@@ -38,7 +38,7 @@ function measure(): number[] {
   const start: System = { name: 'StatusProbeStart', phase: 'combat', run: () => void (t0 = performance.now()) };
   const stop: System = { name: 'StatusProbeStop', phase: 'effects', run: () => void samples.push(performance.now() - t0) };
   const sim = createSimulation({ seed: 1, data: buildRegistry({ units: [DUMMY_UNIT, CHASER_UNIT], map: ARENA_MAP }), extraSystems: [start, stop] });
-  const heroes = HEROES.map((at, i) => sim.spawnUnit(DUMMY_UNIT.id, { at, zone: 'arena', team: 'heroes', owner: `bench${i}` as PlayerId }));
+  const heroes = HEROES.map((at, i) => sim.spawnUnit(DUMMY_UNIT.id, { at, zone: 'arena', team: 'team1', owner: `bench${i}` as PlayerId }));
   const chasers: EntityId[] = [];
   for (let i = 0; i < CHASERS; i++) {
     const a = (i / CHASERS) * Math.PI * 2;

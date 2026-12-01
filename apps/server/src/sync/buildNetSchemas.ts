@@ -1,5 +1,5 @@
 import { schema, t, type MapSchema, type Schema } from '@colyseus/schema';
-import type { ComponentType, WireType } from '@arena/shared';
+import { POS_SYNC_RANGE, type ComponentType, type WireType } from '@arena/shared';
 
 /** A synced component on the wire: plain fields only. */
 export type NetComponentLike = Schema & Record<string, unknown>;
@@ -40,8 +40,8 @@ export interface NetSchemas {
   readonly MatchState: SchemaClass;
 }
 
-/** World coordinates the `pos16` encoding covers (16 bits give about 0.002 steps). */
-const POS_RANGE = 64;
+/** World coordinates the `pos16` encoding covers (shared: the registry checks every zone fits). */
+const POS_RANGE = POS_SYNC_RANGE;
 
 const WIRE: Record<WireType, () => ReturnType<typeof t.float32>> = {
   f32: () => t.float32(),
@@ -58,7 +58,7 @@ const WIRE: Record<WireType, () => ReturnType<typeof t.float32>> = {
  * Builds Colyseus Schema classes at runtime from the components' sync specs (ADR 0001).
  * Clients decode through Colyseus reflection, so no generated code exists on either side.
  */
-export function buildNetSchemas(components: readonly ComponentType<object>[]): NetSchemas {
+export function buildNetSchemas(components: readonly ComponentType<object>[], o: { filtered?: boolean } = {}): NetSchemas {
   const classes = new Map<string, SchemaClass>();
   const entityFields: Record<string, unknown> = {};
   for (const c of components) {
@@ -70,6 +70,9 @@ export function buildNetSchemas(components: readonly ComponentType<object>[]): N
     entityFields[c.name] = t.ref(cls as never).optional();
   }
   const NetEntity = schema(entityFields as never, 'NetEntity') as unknown as SchemaClass;
-  const MatchState = schema({ tick: t.uint32(), entities: t.map(NetEntity as never) } as never, 'MatchState') as unknown as SchemaClass;
+  // `filtered` (rooms): entities are filtered per client (StateView, ViewManager); only those added to a client's
+  // view are sent. Unfiltered: everything goes to everyone (plain encoder tests).
+  const entities = o.filtered ? t.map(NetEntity as never).view() : t.map(NetEntity as never);
+  const MatchState = schema({ tick: t.uint32(), entities } as never, 'MatchState') as unknown as SchemaClass;
   return { components: classes, NetEntity, MatchState };
 }

@@ -19,7 +19,7 @@ function mirrorWith(units: { id: string; x: number; y: number; team: string; r?:
     }
     m.setComponent(u.id, 'collider', { radius: u.r ?? 0.4 });
     m.setComponent(u.id, 'team', { team: u.team });
-    m.setComponent(u.id, 'unitKind', { kind: u.team === 'heroes' ? 'hero' : 'creep', defId: 'x' });
+    m.setComponent(u.id, 'unitKind', { kind: u.team === 'team1' ? 'hero' : 'creep', defId: 'x' });
     m.setComponent(u.id, 'health', { hp: 100 });
     if (u.dead) m.setComponent(u.id, 'dead', { respawnAt: 99 });
   }
@@ -29,19 +29,19 @@ function mirrorWith(units: { id: string; x: number; y: number; team: string; r?:
 describe('pickUnit', () => {
   it('picks the nearest enemy under the pointer, ignoring allies, the dead and projectiles', () => {
     const m = mirrorWith([
-      { id: '1', x: 0, y: 0, team: 'heroes' },
+      { id: '1', x: 0, y: 0, team: 'team1' },
       { id: '2', x: 3, y: 0, team: 'enemies' },
       { id: '3', x: 3.5, y: 0, team: 'enemies' },
       { id: '4', x: 6, y: 0, team: 'enemies', dead: true },
       { id: '5', x: 8, y: 0, team: 'enemies', projectile: true },
-      { id: '6', x: -3, y: 0, team: 'heroes' },
+      { id: '6', x: -3, y: 0, team: 'team1' },
     ]);
-    expect(pickUnit(m, { x: 3.1, y: 0.2 }, 'heroes')).toBe('2');
-    expect(pickUnit(m, { x: 3.45, y: 0 }, 'heroes')).toBe('3');
-    expect(pickUnit(m, { x: -3, y: 0 }, 'heroes')).toBeNull(); // ally
-    expect(pickUnit(m, { x: 6, y: 0 }, 'heroes')).toBeNull(); // dead
-    expect(pickUnit(m, { x: 8, y: 0 }, 'heroes')).toBeNull(); // projectile
-    expect(pickUnit(m, { x: 3, y: 1.2 }, 'heroes')).toBeNull(); // outside radius + pad
+    expect(pickUnit(m, { x: 3.1, y: 0.2 }, 'team1')).toBe('2');
+    expect(pickUnit(m, { x: 3.45, y: 0 }, 'team1')).toBe('3');
+    expect(pickUnit(m, { x: -3, y: 0 }, 'team1')).toBeNull(); // ally
+    expect(pickUnit(m, { x: 6, y: 0 }, 'team1')).toBeNull(); // dead
+    expect(pickUnit(m, { x: 8, y: 0 }, 'team1')).toBeNull(); // projectile
+    expect(pickUnit(m, { x: 3, y: 1.2 }, 'team1')).toBeNull(); // outside radius + pad
   });
 });
 
@@ -87,16 +87,16 @@ describe('ability drag/cancel/tap', () => {
 describe('aim assist', () => {
   it('aims at the nearest enemy in range, else along the facing', () => {
     const m = mirrorWith([
-      { id: '1', x: 0, y: 0, team: 'heroes', r: 0.5 },
+      { id: '1', x: 0, y: 0, team: 'team1', r: 0.5 },
       { id: '2', x: 0, y: 6, team: 'enemies' },
       { id: '3', x: 0, y: -8, team: 'enemies' },
     ]);
     const env = createMirrorTargetEnv(m, ARENA_MAP);
     const out = { x: 0, y: 0 };
-    aimAssistDir(env, { self: 1, team: 'heroes', zone: 'arena', x: 0, y: 0, facing: 0 }, 10, out);
+    aimAssistDir(env, { self: 1, team: 'team1', zone: 'arena', x: 0, y: 0, facing: 0 }, 10, out);
     expect(out.x).toBeCloseTo(0, 9);
     expect(out.y).toBeCloseTo(1, 9);
-    aimAssistDir(env, { self: 1, team: 'heroes', zone: 'arena', x: 0, y: 0, facing: Math.PI }, 4, out);
+    aimAssistDir(env, { self: 1, team: 'team1', zone: 'arena', x: 0, y: 0, facing: Math.PI }, 4, out);
     expect(out.x).toBeCloseTo(-1, 9); // nothing within 4: straight ahead
     expect(out.y).toBeCloseTo(0, 9);
   });

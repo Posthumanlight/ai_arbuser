@@ -6,7 +6,9 @@ import {
   Mana,
   STAT_KEYS,
   Statuses,
+  Team,
   TeamProgress,
+  isHeroTeam,
   type DebugModPreset,
   type EntityId,
   type HeroStatsData,
@@ -49,9 +51,11 @@ export function clearDebugModifiers(sim: Simulation, hero: EntityId): number {
   return removed;
 }
 
-/** Grants exactly the XP missing for the next team level. */
-export function grantDebugLevel(sim: Simulation): void {
-  sim.progress.grantTeamXp(sim.progress.xpToLevelUp());
+/** Grants exactly the XP missing for the next level of the hero's team. */
+export function grantDebugLevel(sim: Simulation, hero: EntityId): void {
+  const team = sim.world.get(hero, Team)?.team;
+  if (team === undefined || !isHeroTeam(team)) return;
+  sim.progress.grantTeamXp(team, sim.progress.xpToLevelUp(team));
 }
 
 /**
@@ -71,8 +75,8 @@ export function buildHeroStats(sim: Simulation, hero: EntityId, traces: readonly
   for (const k of STAT_KEYS) finals[k] = sim.stats.get(hero, k);
   const moveSpeed: StatBreakdown = { base: 0, flat: 0, addSum: 0, mulProd: 1, final: 0 };
   sim.stats.breakdown(hero, 'moveSpeed', moveSpeed);
-  const team = sim.world.query(TeamProgress).entities[0];
-  const p = team === undefined ? { xp: 0, level: 1, xpToNext: 0 } : sim.world.getOrThrow(team, TeamProgress);
+  const team = sim.world.get(hero, Team)?.team;
+  const p = team !== undefined && isHeroTeam(team) ? sim.world.getOrThrow(sim.progress.teamEntity(team), TeamProgress) : { xp: 0, level: 1, xpToNext: 0 };
   return {
     level: p.level,
     xp: p.xp,

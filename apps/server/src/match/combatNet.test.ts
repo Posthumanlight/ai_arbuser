@@ -40,7 +40,7 @@ async function ticks(room: MatchRoom, n: number): Promise<void> {
 
 describe('combat over the network', () => {
   it('an attack command over the input channel focuses the target', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
     const sim = simOf(room);
@@ -62,7 +62,7 @@ describe('combat over the network', () => {
   });
 
   it('a cast message fires Arc Bolt (mana spent, cooldown synced)', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
     const [, before] = heroOf(room.state, a.sessionId);
@@ -75,7 +75,7 @@ describe('combat over the network', () => {
   });
 
   it('a malformed cast is dropped without disconnecting the sender', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
     const dropped = room.droppedMessages;
@@ -90,7 +90,7 @@ describe('combat over the network', () => {
   });
 
   it('dead.respawnAt is synced when the hero dies', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
     const sim = simOf(room);

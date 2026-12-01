@@ -7,6 +7,7 @@ import { MatchRoom } from './match/MatchRoom';
 export function createApp() {
   return defineServer({
     transport: new WebSocketTransport(),
-    rooms: { [MATCH_ROOM]: defineRoom(MatchRoom) },
+    // `sandbox` filters matchmaking: free-play rooms and match rooms never mix.
+    rooms: { [MATCH_ROOM]: defineRoom(MatchRoom).filterBy(['sandbox']) },
   });
 }

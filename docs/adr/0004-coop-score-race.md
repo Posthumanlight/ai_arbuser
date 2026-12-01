@@ -1,6 +1,6 @@
 # ADR 0004: Co-op survival with an individual score race
 
-**Status:** accepted (owner decision). *Revised 2026-11-26: team lives removed, so a wipe is game over.*
+**Status:** **superseded by [ADR 0013](0013-four-teams-team-score-race.md)** (owner decision, 2026-12-01: 4 teams of 3 in separate arenas, team PvP, team score race). Kept as a record. Was: accepted (owner decision). *Revised 2026-11-26: team lives removed, so a wipe is game over.*
 
 ## Context
 The genre mixes co-op PvE (waves, bosses) with PvP (duels). We need one win/lose rule that keeps all 5 players invested and doesn't punish helping teammates.

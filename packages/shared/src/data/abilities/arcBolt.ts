@@ -8,7 +8,6 @@ export const ARC_BOLT: AbilityDef = {
   id: 'ability.arc-bolt',
   targeting: { kind: 'direction' },
   range: { base: 10 },
-  cost: { base: 30 },
   cooldown: { base: 4 },
   castTime: 0,
   effects: [

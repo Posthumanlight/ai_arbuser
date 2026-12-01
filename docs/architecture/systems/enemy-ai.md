@@ -124,7 +124,7 @@ Used for disconnected heroes, and by load-test bots:
 The same code drives [load tests](../testing.md#load-tests).
 
 ## Difficulty scaling
-When an enemy spawns, the spawner applies the hidden permanent status `status.enemy-scaling` with modifiers computed from round and player count ([design/enemies.md](../../design/enemies.md#difficulty-scaling)). This reuses the stat system; the AI has no difficulty logic. Enemy ability `Scalar`s use the **spawn round** as `level`, so `perLevel` scales enemy abilities with the same evaluator as heroes.
+When an enemy spawns, the spawner applies the hidden permanent status `status.enemy-scaling` with modifiers computed from round and **the team's connected players** (each team arena is scaled separately, ADR 0013) ([design/enemies.md](../../design/enemies.md#difficulty-scaling)). This reuses the stat system; the AI has no difficulty logic. Enemy ability `Scalar`s use the **spawn round** as `level`, so `perLevel` scales enemy abilities with the same evaluator as heroes.
 
 ## Events
 Emits `bossPhaseChanged`. All other effects of AI decisions come from the regular systems.

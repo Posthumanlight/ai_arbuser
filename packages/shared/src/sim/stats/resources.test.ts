@@ -19,7 +19,7 @@ describe('health, mana and regen', () => {
     const t = createTestWorld();
     const hero = t.spawn({ x: 0, y: 0 });
     t.sim.world.getOrThrow(hero, Health).hp = 300;
-    t.sim.progress.grantTeamXp(160);
+    t.sim.progress.grantTeamXp('team1', 160);
     t.step();
     // +85 from the new max, then one tick of regen at the level-2 rate (4.4/s).
     expect(t.sim.world.getOrThrow(hero, Health).hp).toBeCloseTo(385 + 4.4 * DT, 5);

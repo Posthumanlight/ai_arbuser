@@ -1,4 +1,4 @@
-import { ARENA_MAP, DT, TICK_RATE, countTargets, type EntityId, type MoveInputLike, type MovementEnv, type NavGrid, type TargetQuery, type TeamId, type Vec2, type ZoneId } from '@arena/shared';
+import { ARENA_MAP, DT, type ArenaMapDef, TICK_RATE, countTargets, type EntityId, type MoveInputLike, type MovementEnv, type NavGrid, type TargetQuery, type TeamId, type Vec2, type ZoneId } from '@arena/shared';
 import { createMirrorTargetEnv } from './mirrorTargetEnv';
 import { SimReconciler, type InputHandle } from '@colyseus/sdk';
 import { MoveInputSender } from './MoveInputSender';
@@ -78,17 +78,19 @@ export class Prediction {
     private readonly mirror: StateMirror,
     env: MovementEnv,
     nav: NavGrid,
+    /** The map the room plays on (the match map, or the sandbox arena). */
+    map: ArenaMapDef = ARENA_MAP,
   ) {
     this.input = room.input();
     this.sender = new MoveInputSender(this.input);
-    const targets = createMirrorTargetEnv(mirror, ARENA_MAP);
-    const seeker: { self: EntityId | null; team: TeamId; zone: ZoneId } = { self: null, team: 'heroes', zone: 'arena' };
+    const targets = createMirrorTargetEnv(mirror, map);
+    const seeker: { self: EntityId | null; team: TeamId; zone: ZoneId } = { self: null, team: 'team1', zone: 'arena' };
     const circle = { kind: 'circle' as const, x: 0, y: 0, r: 0 };
     const query: TargetQuery = { seeker, filter: { team: 'enemy' }, shape: circle };
     const enemyInRange = (h: PredictedHero): boolean => {
       const own = this.ownEntity();
       seeker.self = h.self as EntityId;
-      seeker.team = ((own?.components.team as { team?: TeamId } | undefined)?.team ?? 'heroes') as TeamId;
+      seeker.team = ((own?.components.team as { team?: TeamId } | undefined)?.team ?? 'team1') as TeamId;
       seeker.zone = h.zone;
       circle.x = h.x;
       circle.y = h.y;

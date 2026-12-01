@@ -46,7 +46,7 @@ async function until(room: MatchRoom, done: () => boolean, maxTicks = 40): Promi
 describe('debug stat play', () => {
   it('stat debug messages ignored without ARENA_DEBUG', async () => {
     delete process.env.ARENA_DEBUG;
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
     a.send(DEBUG_MSG.grantLevel, {});
@@ -61,7 +61,7 @@ describe('debug stat play', () => {
   });
 
   it('modifier preset stacks and caps', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     const got = heroStatsOf(a);
     await ticks(room, 1);
@@ -73,7 +73,7 @@ describe('debug stat play', () => {
   });
 
   it('unknown preset is ignored and the sender stays connected', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
     const dropped = room.droppedMessages;
@@ -88,7 +88,7 @@ describe('debug stat play', () => {
   });
 
   it('clearModifiers twice is safe', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
     a.send(DEBUG_MSG.modifier, { preset: 'slow' });
@@ -101,7 +101,7 @@ describe('debug stat play', () => {
   });
 
   it('grantLevel raises team level by exactly one', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
     a.send(DEBUG_MSG.grantLevel, {});
@@ -112,7 +112,7 @@ describe('debug stat play', () => {
   });
 
   it('hurt sets 30% and regen raises it', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
     a.send(DEBUG_MSG.hurt, {});
@@ -125,7 +125,7 @@ describe('debug stat play', () => {
   });
 
   it('heroStats goes only to the sender, and its breakdown matches computeStat', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     const b = await colyseus.connectTo(room);
     const gotA = heroStatsOf(a);

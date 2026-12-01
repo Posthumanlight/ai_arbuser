@@ -1,6 +1,6 @@
 import type { EntityId, World } from '../../ecs';
 import type { DamageType } from '../../data/combat';
-import { Dying, Health } from '../components/core';
+import { Dying, Health, UnitKind } from '../components/core';
 import { formatOrigin, formatTrace, type EffectContext } from '../effects/context';
 import type { EventSink } from '../events';
 import type { Rng } from '../rng';
@@ -46,7 +46,7 @@ export class DamageService {
     else if (type === 'magic') a *= mitigate(this.stats.get(target, 'magicResist'));
     const removed = Math.min(a, health.hp);
     health.hp -= removed;
-    this.events.emit({ type: 'damageDealt', source, target, amount: removed, damageType: type, crit, origin: formatOrigin(ctx.origin), trace: formatTrace(ctx.trace) });
+    this.events.emit({ type: 'damageDealt', source, target, targetKind: this.world.get(target, UnitKind)?.kind ?? 'creep', amount: removed, damageType: type, crit, origin: formatOrigin(ctx.origin), trace: formatTrace(ctx.trace) });
     if (health.hp <= 0) {
       health.hp = 0;
       this.world.add(target, Dying, { killer: source, cause: ctx });

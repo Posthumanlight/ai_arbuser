@@ -35,7 +35,7 @@ function zoneFloor(z: ZoneDef): Mesh[] {
   return [floor];
 }
 
-/** Grey-box scene generated from the same map data the sim uses (DRY). M1 renders the arena zone only. */
+/** Grey-box scene generated from the same map data the sim uses (DRY): every zone floor, and the pillars. */
 export function createScene(map: ArenaMapDef): Scene {
   const scene = new Scene();
   scene.background = new Color(BACKGROUND);
@@ -43,7 +43,7 @@ export function createScene(map: ArenaMapDef): Scene {
   const sun = new DirectionalLight(0xffffff, 1.6);
   sun.position.set(8, 20, 6);
   scene.add(sun);
-  for (const z of map.zones) if (z.id === 'arena') for (const m of zoneFloor(z)) scene.add(m);
+  for (const z of map.zones) for (const m of zoneFloor(z)) scene.add(m); // every arena (one per team) and the PvP arena
   scene.add(pillars(map));
   return scene;
 }

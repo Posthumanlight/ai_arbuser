@@ -78,7 +78,7 @@ final(s) = clamp( (base(s) + Σ flat(s)) × (1 + Σ pctAdd(s)) × Π (1 + pctMul
 - **Timing:** recompute runs in `stats`, after `movement`. A modifier added during tick N reaches movement on tick N+1; client prediction absorbs that tick as a small blended correction.
 - **`maxMoveSpeed()`:** the fastest final `moveSpeed` among living units (cached; rescanned when a `moveSpeed` changes or a unit despawns). Steering uses it as the avoidance reach bound; the client predictor uses the max synced `moveSpeed` the same way.
 - **HP/mana on max change:** if `maxHp` increases, add the delta to `hp` (so buying HP heals by that amount); if it decreases, clamp `hp`. The same applies to mana.
-- `RegenSystem`: `hp += hpRegen × dt`, unless the unit is dead. No regen in duel countdowns.
+- `RegenSystem`: `hp += hpRegen × dt`, unless the unit is dead. No regen in PvP fight countdowns.
 - `CcFlagsSystem`: derives the flags from the entity's active status **tags** ([status-effects](status-effects.md#crowd-control-tags)). Flags are recomputed only when the status set changed (a dirty flag shared with stats).
 
 ## Read API (ISP)

@@ -55,7 +55,7 @@ type MoveGoal =
 ```ts
 interface ArenaMap {                         // data/maps/arena.ts — shared by server, predictor, renderer
   cellSize: number;                          // 0.5 units (draft)
-  zones: { id: ZoneId; shape: ConvexShape; spawnPoints: Record<string, Vec2> }[];   // 'arena', 'duel'
+  zones: { id: ZoneId; shape: ConvexShape; spawnPoints: Record<string, Vec2> }[];   // 'arena1'…'arena4' (one per team, same layout), 'pvp'
   blocked?: CellRect[];                      // static obstacles — none in v1, supported for later
 }
 interface Navigation {
@@ -63,7 +63,7 @@ interface Navigation {
   requestPath(unit: EntityId, goal: Vec2): void;      // queued, budgeted
 }
 ```
-- **NavGrid:** a static walkable mask (inside the zone shape, minus `blocked`) plus a zone id per cell. About 80×80 cells for the arena and a small grid for the duel arena.
+- **NavGrid:** a static walkable mask (inside the zone shape, minus `blocked`) plus a zone id per cell. About 80×80 cells per team arena (4 instances of one layout) and a small grid for the PvP arena.
 - The floor and boundary meshes are generated from the same map data (DRY).
 
 ## Algorithms
@@ -124,7 +124,7 @@ arrive: scale down inside arriveRadius;   if !canMove: velocity = 0
   2. If it would still overlap anything, the step is cancelled and the unit stays put.
 
   Nobody is ever pushed, and there is no mass, so overlap is impossible by construction. A unit whose destination is occupied stops nearby (the no-progress rule in steering).
-- **Zone rule:** units only collide with units in the same zone (duel isolation).
+- **Zone rule:** units only collide with units in the same zone (team-arena and PvP isolation).
 
 ### Spatial index (`SpatialIndexSystem`)
 - A uniform hash grid (2-unit buckets). It is **rebuilt once per tick** at the end of the movement phase.
@@ -144,7 +144,9 @@ The client `Prediction` runs the same kernel (steering, avoidance, collision) fo
 ## Performance
 **Measured (M2, `npm run bench`, 5 heroes + 100 chasers on `ARENA_MAP`, 3 runs):** movement phase p95 1.68 / 1.73 / 1.70 ms (mean about 1.05–1.09 ms), against the ≤ 2 ms target. Flow-field rebuild benches live next to it (`__bench__/flowField.bench.ts`). Flow fields use a Dial bucket queue with integer costs, a zone bounding box, demand gating and 5-tick staggered rebuilds; A* replans are limited to 8 per tick with a 20-tick cooldown.
 
-**Original budget (*draft*).** With 5 heroes and 250 creeps, the whole movement phase must take ≤ 2 ms p95 on the server (not yet measured at 250):
+**Budget to re-derive (ADR 0013).** A room now hosts 12 heroes and 4 team arenas; chunked waves cap creeps alive at 40 per arena (*draft*), so the per-room worst case is about 12 heroes + 160 creeps spread over 4 zones (flow fields, occupancy and spatial queries are already per zone). Measured (M6, `room.bench.ts`, 12 heroes + 160 chasers fighting in 4 arenas): movement mean 1.75 ms, p95 3.6 ms; the whole step mean 2.8 ms, p95 4.6 ms (report only).
+
+**Original budget (*draft*, one team).** With 5 heroes and 250 creeps, the whole movement phase must take ≤ 2 ms p95 on the server (not yet measured at 250):
 - occupancy < 0.3 ms
 - one flow field < 0.5 ms
 - A* ≤ 8 requests × 0.1 ms

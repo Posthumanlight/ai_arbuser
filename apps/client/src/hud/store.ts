@@ -1,5 +1,9 @@
 import { signal, type Signal } from '@preact/signals';
 import { ECONOMY, SLOT_KEYS, type ItemId } from '@arena/shared';
+import type { LobbyState } from './lobby/lobbyModel';
+import { matchView, type MatchMirror, type MatchView } from './match/matchModel';
+
+const EMPTY_MIRROR: MatchMirror = { entities: new Map(), ownEntity: () => undefined };
 
 /** What the HUD shows about the own hero, read from the mirror (client.md: ≤ 10 Hz). */
 export interface HudSnapshot {
@@ -34,6 +38,10 @@ export interface HudStore {
   readonly selectedSlot: Signal<number | null>;
   /** Latest toast text (shop rejections), or null. */
   readonly toast: Signal<string | null>;
+  /** The last `lobby:state` (null before one arrived, and in a sandbox). */
+  readonly lobby: Signal<LobbyState | null>;
+  /** The match HUD model (phase, round, countdown, standings, placings). */
+  readonly match: Signal<MatchView>;
   refresh(mirror: HudMirror, sessionId: string): void;
 }
 
@@ -46,6 +54,8 @@ export function createHudStore(): HudStore {
     shopOpen: signal(false),
     selectedSlot: signal<number | null>(null),
     toast: signal<string | null>(null),
+    lobby: signal<LobbyState | null>(null),
+    match: signal<MatchView>(matchView(EMPTY_MIRROR, '', [], 0)),
     refresh(mirror, sessionId) {
       const next = hudSnapshot(mirror, sessionId);
       if (!sameSnapshot(hero.value, next)) hero.value = next; // no re-render when nothing changed

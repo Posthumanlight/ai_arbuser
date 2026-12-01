@@ -41,19 +41,6 @@ export const VITAL_CRYSTAL: ItemDef = {
   visual: { icon: 'icon.vital-crystal' },
 };
 
-export const MANA_PRISM: ItemDef = {
-  id: 'item.mana-prism',
-  name: 'Mana Prism',
-  tier: 'component',
-  cost: 300,
-  modifiers: [
-    { stat: 'maxMana', op: 'flat', value: 200 },
-    { stat: 'manaRegen', op: 'flat', value: 2 },
-  ],
-  shopCategory: 'magic',
-  visual: { icon: 'icon.mana-prism' },
-};
-
 export const QUICKENED_BAND: ItemDef = {
   id: 'item.quickened-band',
   name: 'Quickened Band',

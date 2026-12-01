@@ -19,10 +19,11 @@ const ACTIONS: readonly Action[] = [
   { key: 'n', label: 'N', title: 'Clear debug modifiers', send: (s) => s.send(DEBUG_MSG.clearModifiers, {}) },
   { key: 'u', label: 'U', title: 'Hurt: hp and mana to 30%', send: (s) => s.send(DEBUG_MSG.hurt, {}) },
   { key: 'o', label: 'O', title: `Gold +${ECONOMY.debugGold}`, send: (s) => s.send(DEBUG_MSG.gold, {}) },
+  { key: 'p', label: 'P', title: 'Skip the match phase', send: (s) => s.send(DEBUG_MSG.skipPhase, {}) },
 ];
 
 /**
- * Dev-only stat play: keys L (level up), H/M/K (haste/surge/slow stack), N (clear), U (hurt), O (gold), and an
+ * Dev-only stat play: keys L (level up), H/M/K (haste/surge/slow stack), N (clear), U (hurt), O (gold), P (skip phase), and an
  * "S" button that opens a touch drawer with the same actions. None of them moves the unit.
  */
 export class StatControls {

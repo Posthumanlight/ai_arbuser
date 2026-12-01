@@ -17,9 +17,9 @@ describe('shopView', () => {
 
   it('the effective price uses the shared recipe rule: 450 with both Codex components', () => {
     const s = empty();
-    s[0] = 'item.mana-prism';
+    s[0] = 'item.runed-warhammer';
     s[1] = 'item.vital-crystal';
-    expect(card(s, 450, 'item.cinder-codex')).toMatchObject({ cost: 1100, price: 450, affordable: true, disabledReason: null });
+    expect(card(s, 400, 'item.cinder-codex')).toMatchObject({ cost: 1100, price: 400, affordable: true, disabledReason: null });
   });
 
   it("disabledReason 'gold' when short", () => {
@@ -33,7 +33,7 @@ describe('shopView', () => {
 
   it('lines: modifiers as text, then the passive name and description', () => {
     const c = card(empty(), 0, 'item.cinder-codex');
-    expect(c.lines).toEqual(['+250 Max Mana', '+150 Max Health', '+15 Ability Haste', `Cinderbrand: ${status('item.cinder-codex')!.description}`]);
+    expect(c.lines).toEqual(['+150 Max Health', '+12 Attack Damage', '+15 Ability Haste', `Cinderbrand: ${status('item.cinder-codex')!.description}`]);
   });
 });
 

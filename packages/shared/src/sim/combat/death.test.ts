@@ -34,7 +34,7 @@ describe('death, respawn, kill XP', () => {
     lethal(t, hero, c);
     const ev = t.sim.step([]).events;
     expect(t.sim.world.alive(c)).toBe(false);
-    expect(of(ev, 'unitDied')).toEqual([{ type: 'unitDied', unit: c, killer: hero }]);
+    expect(of(ev, 'unitDied')).toEqual([{ type: 'unitDied', unit: c, killer: hero, kind: 'creep', defId: 'unit.chaser', rank: 'normal' }]);
     expect(teamXp(t)).toBe(20);
   });
 

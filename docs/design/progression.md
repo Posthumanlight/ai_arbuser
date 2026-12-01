@@ -5,14 +5,15 @@
 > Decision: [ADR 0008](../adr/0008-team-xp-level-scaled-abilities.md).
 
 ## Principle
-Progression lasts only for the current match; nothing persists in v1. **XP and level belong to the team**, so everyone grows together. **Gold belongs to each player**, so builds stay personal.
+Progression lasts only for the current match; nothing persists in v1. **XP and level belong to each team** (4 teams of 3, [ADR 0013](../adr/0013-four-teams-team-score-race.md)), so a team grows together and teams level at their own pace. **Gold belongs to each player**, so builds stay personal.
 
 ## Team XP and level
-- There is one XP pool and one **team level** for the whole match. Level is **uncapped**.
-- Every enemy killed anywhere on the map adds its XP to the pool, with no proximity requirement. So do round clears and boss kills.
+- Each team has one XP pool and one **team level**. Level is **uncapped**.
+- Every enemy a team kills in its arena adds its XP to that team's pool, with no proximity requirement. So do the team's round clears and boss kills.
+- Teams are compared by score, not level, but a team that levels faster is stronger in PvE and in PvP.
 - XP curve: `xpToNext(L) = 100 + 60 × L` (*draft*). It grows every level, so levels come quickly early and slowly later.
-- On team level-up, **every** hero gains their per-level stat growth, and every ability formula that uses `level` gets stronger at once.
-- Duels give no XP: both duelists are on the same team, so XP would just go to the shared pool.
+- On team level-up, **every hero of that team** gains their per-level stat growth, and every ability formula that uses `level` gets stronger at once.
+- PvP gives no XP: XP comes from PvE only.
 
 ## Abilities
 - There are no ability points and no ranks.
@@ -22,14 +23,14 @@ Progression lasts only for the current match; nothing persists in v1. **XP and l
 ## Gold (individual)
 | Source | Rule (*draft*) |
 |---|---|
-| Enemy kill | Bounty: the last hitter gets 20%, and 80% is split between heroes in the share radius (12 units), the last hitter included |
-| Round clear | Flat bonus to every hero, including dead and disconnected ones |
-| Boss kill | Large flat bonus to every hero |
-| Duel | Win 300, draw 150, loss 75 |
+| Enemy kill | Bounty: the last hitter gets 20%, and 80% is split between the team's heroes in the share radius (12 units), the last hitter included |
+| Round clear | Flat bonus to every hero of the team that cleared, including dead and disconnected ones. None after a wipe or timeout. |
+| Boss kill | Large flat bonus to every hero of that team |
+| PvP fight | Per hero: win 300, draw 150, loss 100 ([duels.md](duels.md#rewards-draft)) |
 | Selling | 60% of the item's cost |
 
 ## Shop
-- Open **only between rounds**: during Prep, and during the Duel phase for players who aren't currently in a duel. Closed during waves.
+- Open **only between rounds**: during Prep, and during the PvP phase for teams that aren't currently fighting. Closed during waves.
 - **6** inventory slots.
 - Items come in **tiers**:
   - **Components** (tier 1): cheap stats.

@@ -85,10 +85,10 @@ describe('shop: buy and sell', () => {
 
   it('a recipe buy emits one itemBought and no itemSold for the consumed components', () => {
     const { t, hero } = rig({ gold: 2000 });
-    buy(t, 'item.mana-prism');
+    buy(t, 'item.runed-warhammer');
     buy(t, 'item.vital-crystal');
     const evs = buy(t, 'item.cinder-codex');
-    expect(evs.filter((e) => e.type === 'itemBought')).toEqual([{ type: 'itemBought', unit: hero, itemId: 'item.cinder-codex', slot: 0, price: 450 }]);
+    expect(evs.filter((e) => e.type === 'itemBought')).toEqual([{ type: 'itemBought', unit: hero, itemId: 'item.cinder-codex', slot: 0, price: 400 }]);
     expect(evs.some((e) => e.type === 'itemSold')).toBe(false);
     expect(slots(t, hero)).toEqual(['item.cinder-codex', null, null, null, null, null]);
     expect(gold(t, hero)).toBe(2000 - 1100);

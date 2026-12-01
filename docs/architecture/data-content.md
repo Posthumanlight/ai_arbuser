@@ -27,7 +27,7 @@ data/
     voltshot.ts
     index.ts            # explicit list of heroes (no glob magic)
   creeps/  bosses/                      # planned; shared statuses (stun, slow, …) join statuses/
-  rounds.ts  duels.ts  score.ts  progression.ts  scaling.ts
+  rounds.ts  waves.ts  duels.ts  score.ts  progression.ts  scaling.ts   # rounds: chunk lists; waves: chunk release + timers; duels: team-fight rules
   visuals.ts            # visualId → GLB path, skeleton family, clip metadata (loop, hitTime) — ADR 0012
   registry.ts           # buildRegistry(): compile + validate
 ```
@@ -100,7 +100,7 @@ interface DataRegistry {
   boss(id: BossId): CompiledBossDef;
   rounds(): readonly CompiledRoundDef[];
   visual(id: VisualId): VisualDef;
-  tuning: CompiledTuning;   // score weights, xp curve, scaling, duel rules, share radius…
+  tuning: CompiledTuning;   // score weights, xp curve, scaling, chunk release rules, wave timers, team-fight rules, share radius…
 }
 ```
 

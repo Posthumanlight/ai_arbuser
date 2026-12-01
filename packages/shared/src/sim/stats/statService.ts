@@ -1,13 +1,13 @@
 import type { EntityId, World } from '../../ecs';
 import { STAT_CLAMPS } from '../../data/stats';
-import { Health, Mana, Modifiers, Stats, UnitKind, UnitStats } from '../components/core';
+import { Team, Health, Mana, Modifiers, Stats, UnitKind, UnitStats } from '../components/core';
 import { computeStat } from './computeStat';
 import type { Modifier } from './modifiers';
 import { STAT_KEYS, statIndex, type StatKey } from './stats';
 
-/** Where heroes read the shared team level from (progression.md). */
+/** Where units read their level from (progression.md): a hero has its team's level, everything else 1. */
 export interface LevelSource {
-  teamLevel(): number;
+  levelOf(e: EntityId): number;
 }
 
 /** What systems, AI and effect handlers get (ISP): read final stats only. */
@@ -104,9 +104,12 @@ export class StatService implements ReadonlyStats {
   }
 
   /** A team level-up changes every hero's base. */
-  markHeroesDirty(): void {
+  /** A team levelled up: its heroes' growth changes (every hero when no team is given). */
+  markHeroesDirty(team?: string): void {
     for (const e of this.world.query(Stats, UnitKind).entities) {
-      if (this.world.getOrThrow(e, UnitKind).kind === 'hero') this.world.getOrThrow(e, Stats).dirty = true;
+      if (this.world.getOrThrow(e, UnitKind).kind !== 'hero') continue;
+      if (team !== undefined && this.world.get(e, Team)?.team !== team) continue;
+      this.world.getOrThrow(e, Stats).dirty = true;
     }
   }
 
@@ -154,7 +157,7 @@ export class StatService implements ReadonlyStats {
   }
 
   private levelOf(e: EntityId): number {
-    return this.world.get(e, UnitKind)?.kind === 'hero' ? this.levels.teamLevel() : 1;
+    return this.levels.levelOf(e);
   }
 
   private accumulate(e: EntityId): void {

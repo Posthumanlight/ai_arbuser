@@ -2,6 +2,9 @@ import { render } from 'preact';
 import { useEffect } from 'preact/hooks';
 import { InventoryBar } from './InventoryBar';
 import { ShopPanel } from './shop/ShopPanel';
+import { LobbyScreen } from './lobby/LobbyScreen';
+import { lobbyView } from './lobby/lobbyModel';
+import { MatchHud } from './match/MatchHud';
 import type { HudStore } from './store';
 import { HUD_ACCENT, HUD_BORDER, HUD_FONT, HUD_PANEL_BG, HUD_TEXT, HUD_TOUCH_PX, safe } from './theme';
 
@@ -9,6 +12,12 @@ import { HUD_ACCENT, HUD_BORDER, HUD_FONT, HUD_PANEL_BG, HUD_TEXT, HUD_TOUCH_PX,
 export interface HudActions {
   buy(itemId: string): void;
   sell(slot: number): void;
+  /** Lobby: take a team slot. */
+  pick(slot: number): void;
+  /** Lobby: the host starts the match. */
+  start(): void;
+  /** My session id (lobby: which slot is mine). */
+  me(): string;
 }
 
 const TOAST_MS = 2000;
@@ -72,8 +81,11 @@ function Hud({ store, actions }: { store: HudStore; actions: HudActions }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  const lobby = lobbyView(store.lobby.value, actions.me());
+  if (lobby.open) return <LobbyScreen view={lobby} pick={actions.pick} start={actions.start} />;
   return (
     <>
+      <MatchHud view={store.match.value} />
       <ShopButton store={store} />
       <InventoryBar store={store} sell={actions.sell} />
       <ShopPanel store={store} buy={actions.buy} />

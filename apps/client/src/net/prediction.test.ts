@@ -103,7 +103,7 @@ function harness(o: { stats?: boolean } = {}) {
   const withStats = o.stats ?? true;
   const sim = createSimulation({ seed: 1, data: buildRegistry({ units: UNIT_DEFS, map: ARENA_MAP }) });
   const spawn = ARENA_MAP.zones.find((z) => z.id === 'arena')!.spawnPoints[0]!; // (4, 0): open ground toward the centre
-  const unit = sim.spawnUnit(DUMMY_UNIT.id, { at: spawn, zone: 'arena', team: 'heroes', owner: ME });
+  const unit = sim.spawnUnit(DUMMY_UNIT.id, { at: spawn, zone: 'arena', team: 'team1', owner: ME });
   const pos = () => sim.world.getOrThrow(unit, Position);
   const id = String(unit);
 
@@ -380,6 +380,8 @@ describe('Prediction with combat (M4)', () => {
     const h = harness();
     const killer = h.spawnEnemy(-15, 0);
     h.run(300);
+    h.prediction.sender.click(0, 3); // off the spawn points, so the respawn visibly moves it
+    h.run(1500);
     h.kill(killer);
     const deathPos = h.server();
     h.run(5600); // 5 s respawn + the round trip

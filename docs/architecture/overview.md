@@ -40,7 +40,7 @@ flowchart LR
   S2 <--> R
 ```
 
-- One **room = one match** (5 players). A room lives entirely in one process and owns one `Simulation`.
+- One **room = one match**: 12 players in 4 teams of 3, with 4 team arenas and a PvP arena as zones of one `Simulation` ([ADR 0013](../adr/0013-four-teams-team-score-race.md)). A room lives entirely in one process.
 - Redis lets any process create or find rooms and route reconnects (**verify** the current Colyseus scaling docs).
 - No global mutable state outside rooms. Processes are interchangeable and can be added horizontally.
 

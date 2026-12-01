@@ -69,7 +69,7 @@ export function createProjectileSystem(): System {
   const hit: RayHit = { target: null, distance: 0, blocked: false };
   const done: EntityId[] = [];
   // Scratch ray, refilled per projectile (no allocation per projectile per tick).
-  const seeker: { self: EntityId | null; team: TeamId; zone: ZoneId } = { self: null, team: 'heroes', zone: 'arena' };
+  const seeker: { self: EntityId | null; team: TeamId; zone: ZoneId } = { self: null, team: 'team1', zone: 'arena' };
   const ray: { -readonly [K in keyof RayQuery]: RayQuery[K] } = { seeker, filter: { team: 'enemy' }, x: 0, y: 0, dirX: 1, dirY: 0, length: 0, radius: 0 };
   return {
     name: 'ProjectileSystem',

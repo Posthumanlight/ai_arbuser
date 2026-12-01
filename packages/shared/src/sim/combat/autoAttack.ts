@@ -73,7 +73,7 @@ function gap(world: World, a: EntityId, b: EntityId): number {
 export function createAutoAttackSystem(): System {
   const found: EntityId[] = [];
   // Scratch, refilled per unit (no allocation per entity per tick; principles.md §3).
-  const seeker: { self: EntityId | null; team: TeamId; zone: ZoneId } = { self: null, team: 'heroes', zone: 'arena' };
+  const seeker: { self: EntityId | null; team: TeamId; zone: ZoneId } = { self: null, team: 'team1', zone: 'arena' };
   const circle = { kind: 'circle' as const, x: 0, y: 0, r: 0 };
   const query: TargetQuery = { seeker, filter: ENEMY, shape: circle, sort: 'nearest', max: 1 };
 

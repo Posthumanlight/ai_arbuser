@@ -4,6 +4,9 @@ import { ProjectileView } from '../combat/projectile';
 import { TeamProgress } from '../progression/teamProgress';
 import { Wallet } from '../economy/wallet';
 import { Inventory } from '../items/inventory';
+import { MatchState } from '../match/matchState';
+import { TeamWave } from '../match/teamWave';
+import { Score, TeamScore } from '../match/score';
 import { Collider, Dead, Facing, Health, Mana, Owner, Position, Team, UnitKind, UnitStats, Visual, Zone } from './core';
 
 /**
@@ -29,4 +32,8 @@ export const SYNCED_COMPONENTS: readonly ComponentType<object>[] = [
   ProjectileView,
   Wallet,
   Inventory,
+  MatchState,
+  TeamWave,
+  TeamScore,
+  Score,
 ];

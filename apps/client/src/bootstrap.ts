@@ -5,6 +5,8 @@ import {
   ARENA_MAP,
   DEBUG_MSG,
   GAME_MSG,
+  LOBBY_MSG,
+  MATCH_MAP,
   NavGrid,
   SERVER_MSG,
   TICK_RATE,
@@ -31,6 +33,8 @@ import { RespawnBanner } from './hud/RespawnBanner';
 import { mountHud } from './hud/mountHud';
 import { createHudStore } from './hud/store';
 import { SHOP_REJECTION_TEXT } from './hud/theme';
+import { activeTeamsOf, lobbyView, type LobbyState } from './hud/lobby/lobbyModel';
+import { matchView } from './hud/match/matchModel';
 import { AimIndicator } from './render/AimIndicator';
 import { ProjectileInstances } from './render/ProjectileInstances';
 import { CastSender } from './net/CastSender';
@@ -78,6 +82,8 @@ declare global {
       /** Own hero gold and inventory slots (null = empty), as the HUD shows them. */
       gold(): number;
       slots(): (string | null)[];
+      /** The match HUD model: phase, round, standings, placings. */
+      match(): { phase: string; round: number; standings: { team: string; total: number; outcome: string; alive: number; mine: boolean }[]; placings: string[] | null };
       /** Sends a debug message (server ignores it unless ARENA_DEBUG). */
       send(type: string, message: unknown): void;
     };
@@ -86,12 +92,16 @@ declare global {
 
 /** Client composition root (client.md): renderer, input, net, mirror, views. */
 export async function bootstrap(container: HTMLElement): Promise<void> {
+  // Room mode: a real match (lobby, 4 team arenas) by default; `?sandbox=1` is free play on the single arena.
+  const params = new URLSearchParams(location.search);
+  const sandbox = params.get('sandbox') === '1';
+  const map = sandbox ? ARENA_MAP : MATCH_MAP;
   const renderer = new WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_DPR));
   renderer.setSize(container.clientWidth, container.clientHeight);
   container.appendChild(renderer.domElement);
 
-  const scene = createScene(ARENA_MAP);
+  const scene = createScene(map);
   const rig = new CameraRig(container.clientWidth / Math.max(1, container.clientHeight));
   const marker = new ClickMarker(scene);
   const overlay = new DebugOverlay(container);
@@ -106,14 +116,22 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   const units = new UnitInstances(scene, UNIT_CAPACITY);
   const bars = new ResourceBars(scene, UNIT_CAPACITY);
   /** Mirror id of the match singleton (synced team progress); null until it arrives. */
-  let progressId: string | null = null;
+  /** The own team's TeamProgress (looked up each time: team entities may arrive before the own hero). */
+  const ownProgress = (): Record<string, unknown> | undefined => {
+    const team = (mirror.ownEntity(sessionId)?.components.team as { team?: string } | undefined)?.team;
+    for (const me of mirror.entities.values()) {
+      const p = me.components.teamProgress as { team?: string } | undefined;
+      if (p && p.team === team) return p as Record<string, unknown>;
+    }
+    return undefined;
+  };
   const pendingAdds: string[] = [];
   const styles = new Map<string, UnitStyle>();
   let sessionId = '';
   let prediction: Prediction | null = null;
   let clock: RoomClock | null = null;
-  const env = createClientEnv(mirror, ARENA_MAP);
-  const nav = new NavGrid(ARENA_MAP);
+  const env = createClientEnv(mirror, map);
+  const nav = new NavGrid(map);
   const traffic = new TrafficMeter();
   let movementMs = 0;
   let heroStats: HeroStatsData | null = null;
@@ -122,8 +140,8 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   let castSender: CastSender | null = null;
   /** Dev builds: sends a debug message once joined (the server ignores it without ARENA_DEBUG). */
   let debugSend: ((type: string, message: unknown) => void) | null = null;
-  const targetEnv = createMirrorTargetEnv(mirror, ARENA_MAP);
-  const ownTeam = (): string => (mirror.ownEntity(sessionId)?.components.team as { team?: string } | undefined)?.team ?? 'heroes';
+  const targetEnv = createMirrorTargetEnv(mirror, map);
+  const ownTeam = (): string => (mirror.ownEntity(sessionId)?.components.team as { team?: string } | undefined)?.team ?? 'team1';
   /** The own hero's Q ability def (from the synced cooldown view), for range and cost. */
   const ownQ = (): AbilityDef | undefined => {
     const id = (mirror.ownEntity(sessionId)?.components.abilityCooldowns as { qId?: string } | undefined)?.qId;
@@ -198,6 +216,9 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   mountHud(hudRoot, hudStore, {
     buy: (itemId) => gameSend?.(GAME_MSG.buy, { itemId }),
     sell: (slot) => gameSend?.(GAME_MSG.sell, { slot }),
+    pick: (slot) => gameSend?.(LOBBY_MSG.pick, { slot }),
+    start: () => gameSend?.(LOBBY_MSG.start, {}),
+    me: () => sessionId,
   });
   let lastHudRefresh = 0;
 
@@ -250,9 +271,13 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
         for (const me of mirror.entities.values()) if (me.components.projectileView) n++;
         return n;
       },
-      teamXp: () => ((progressId !== null ? mirror.entities.get(progressId)?.components.teamProgress : undefined) as { xp?: number } | undefined)?.xp ?? 0,
+      teamXp: () => (ownProgress() as { xp?: number } | undefined)?.xp ?? 0,
       gold: () => hudStore.hero.value.gold,
       slots: () => [...hudStore.hero.value.slots],
+      match: () => {
+        const v = hudStore.match.value;
+        return { phase: v.phase, round: v.round, standings: v.standings.map((s) => ({ ...s })), placings: v.placings ? [...v.placings] : null };
+      },
       send: (type, message) => debugSend?.(type, message),
     };
   }
@@ -269,7 +294,6 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     bars.remove(id);
     projectiles.remove(id);
     styles.delete(id);
-    if (id === progressId) progressId = null;
   };
   /** Runs once a patch is fully applied: registers new units and (re)styles them against our own team. */
   const afterPatch = (tick: number): void => {
@@ -279,7 +303,6 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     const ownTeam = (ownEntity?.components.team as { team?: string } | undefined)?.team;
     for (const id of pendingAdds) {
       const me = mirror.entities.get(id);
-      if (me?.components.teamProgress) progressId = id;
       if (me?.components.projectileView) {
         projectiles.add(id, (me.components.projectileView as { radius?: number }).radius ?? 0.3);
         continue;
@@ -304,12 +327,27 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   };
 
   try {
-    const room = await joinMatch();
+    const room = await joinMatch({ sandbox });
     sessionId = room.sessionId;
     clock = room.clock;
-    prediction = new Prediction(room, mirror, env, nav);
+    prediction = new Prediction(room, mirror, env, nav, map);
     castSender = new CastSender(room);
     gameSend = (type, message) => room.send(type, message);
+    // Lobby (match rooms): slot picks and Start. Dev: `?team=N` takes a free slot in team N, `&start=1` starts as host.
+    const wantTeam = Number(params.get('team'));
+    let autoStarted = false;
+    room.onMessage(SERVER_MSG.lobbyState, (m: LobbyState) => {
+      hudStore.lobby.value = m;
+      if (m.phase !== 'waiting') return;
+      const v = lobbyView(m, room.sessionId);
+      if (v.mySlot === null && wantTeam >= 1 && wantTeam <= v.teams.length) {
+        const free = v.teams[wantTeam - 1]!.slots.find((s) => s.free);
+        if (free) room.send(LOBBY_MSG.pick, { slot: free.slot });
+      } else if (params.get('start') === '1' && v.canStart && !autoStarted) {
+        autoStarted = true;
+        room.send(LOBBY_MSG.start, {});
+      }
+    });
     room.onMessage(SERVER_MSG.shopRejected, (m: { reason?: unknown }) => {
       const reason = typeof m.reason === 'string' && m.reason in SHOP_REJECTION_TEXT ? (m.reason as keyof typeof SHOP_REJECTION_TEXT) : null;
       hudStore.toast.value = reason ? SHOP_REJECTION_TEXT[reason] : 'Refused';
@@ -357,7 +395,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     const c = own?.components;
     const q = ownQ();
     const cd = c?.abilityCooldowns as { qReadyAt?: number; qStartedAt?: number } | undefined;
-    const level = ((progressId !== null ? mirror.entities.get(progressId)?.components.teamProgress : undefined) as { level?: number } | undefined)?.level ?? 1;
+    const level = (ownProgress() as { level?: number } | undefined)?.level ?? 1;
     const mp = (c?.mana as { mp?: number } | undefined)?.mp ?? 0;
     const cost = q?.cost ? evaluateScalar(q.cost, level, () => 0) : 0;
     abilityButton.setState(cooldownFraction(cd?.qReadyAt ?? 0, cd?.qStartedAt ?? 0, mirror.tick), mp >= cost && c?.dead === undefined);
@@ -365,7 +403,8 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     if (aimDir && hero && q) aim.show(hero.x, hero.y, aimDir.x, aimDir.y, evaluateScalar(q.range, level, () => 0), aimCancel);
     else aim.hide();
     const dead = c?.dead as { respawnAt?: number } | undefined;
-    respawnBanner.update(dead?.respawnAt !== undefined ? (dead.respawnAt - mirror.tick) / TICK_RATE : null);
+    // Sandbox: a 5 s respawn countdown. A match revives at Prep (the match HUD says so).
+    respawnBanner.update(sandbox && dead?.respawnAt !== undefined ? (dead.respawnAt - mirror.tick) / TICK_RATE : null);
   };
 
   const tmp: Vec2 = { x: 0, y: 0 };
@@ -412,6 +451,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     updateHud();
     if (now - lastHudRefresh >= HUD_REFRESH_MS) {
       hudStore.refresh(mirror, sessionId);
+      hudStore.match.value = matchView(mirror, sessionId, activeTeamsOf(hudStore.lobby.value?.slots ?? []), mirror.tick);
       lastHudRefresh = now;
     }
     if (ownId !== undefined) {
@@ -419,7 +459,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
       snapped = true;
     }
     marker.update(dt);
-    const progress = (progressId !== null ? mirror.entities.get(progressId)?.components.teamProgress : undefined) as
+    const progress = ownProgress() as
       | { xp?: number; level?: number; xpToNext?: number }
       | undefined;
     overlay.update(dt, {

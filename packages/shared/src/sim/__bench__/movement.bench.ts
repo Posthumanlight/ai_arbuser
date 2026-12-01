@@ -42,7 +42,7 @@ function measure(): number[] {
     data: buildRegistry({ units: [DUMMY_UNIT, CHASER_UNIT].map((u) => ({ ...u, attack: undefined })), map: ARENA_MAP }),
     extraSystems: [start, stop],
   });
-  HEROES.forEach((at, i) => sim.spawnUnit(DUMMY_UNIT.id, { at, zone: 'arena', team: 'heroes', owner: `bench${i}` as PlayerId }));
+  HEROES.forEach((at, i) => sim.spawnUnit(DUMMY_UNIT.id, { at, zone: 'arena', team: 'team1', owner: `bench${i}` as PlayerId }));
   for (let i = 0; i < CHASERS; i++) {
     const a = (i / CHASERS) * Math.PI * 2;
     const r = 11 + (i % 5) * 0.8; // inside aggro radius of the hero cluster's edge, outside the pillars

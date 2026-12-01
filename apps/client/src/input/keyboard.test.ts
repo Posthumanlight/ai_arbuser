@@ -61,7 +61,7 @@ describe('move controls', () => {
     vi.stubGlobal('window', win);
     vi.stubGlobal('document', doc);
     const { el, frames, steps } = setup();
-    const codes = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyQ', 'KeyB', 'KeyO'];
+    const codes = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyQ', 'KeyB', 'KeyO', 'KeyP'];
     for (const code of codes) {
       for (const target of [el, doc, win]) target.dispatchEvent(key('keydown', code));
       steps(3);

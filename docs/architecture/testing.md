@@ -42,8 +42,9 @@ Every system doc lists its scenarios. Baseline suite:
 - Status stacking rules for each policy.
 - Item purchase with components → correct gold delta and inventory.
 - A boss transitions phases at its thresholds and emits `bossPhaseChanged` once each.
-- A duel: isolation (arena creeps can't target duelists), timeout tie-break, rewards.
-- Wipe during a wave → `matchEnded: defeat`. Dead heroes stay dead until Prep, then revive.
+- A PvP team fight: isolation (arena creeps and spectating teams never interact with the PvP arena), timeout tie-break by total HP fraction, rewards per hero and per team.
+- Team arenas: two teams fight their own waves at once without any cross-arena targeting, collision or gold sharing; chunk release per team.
+- A team wipe during a wave → `teamWaveFailed { reason: wipe }` for that team only (its creeps removed, no clear reward); the other teams keep fighting. Dead heroes stay dead until Prep, then revive. After round 12 → `matchEnded { placings }`.
 - Pacing: a bot match on the real 12-round table logs phase durations. Warn (don't fail) if the total is outside 17–23 min.
 
 ## Golden replays
@@ -62,4 +63,4 @@ Every system doc lists its scenarios. Baseline suite:
 - Report: rooms per process at p95 tick time < 10 ms; outbound bandwidth per client vs the [networking budget](networking.md#bandwidth-budget-draft).
 
 ## Perf benchmark
-`sim.step()` with 5 heroes + 250 creeps + 40 projectiles: **≤ 4 ms p95** on the CI runner (*draft*). A regression of more than 20% fails CI.
+`sim.step()` with 12 heroes in 4 team arenas + 160 creeps (40 per arena, the chunk cap) + 40 projectiles: **≤ 4 ms p95** on the CI runner (*draft*, ADR 0013; the current benches still use the one-team scenario of 5 heroes + 100 chasers). A regression of more than 20% fails CI.

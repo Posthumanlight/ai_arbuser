@@ -4,7 +4,9 @@
 > **Rules:** [design/progression.md](../../design/progression.md), [design/heroes.md](../../design/heroes.md#levels) · **Decision:** [ADR 0008](../../adr/0008-team-xp-level-scaled-abilities.md)
 
 ## Purpose
-Turn kills, round clears and duel results into **team XP** and **individual gold**. Raise the shared team level. All values are tuning in `data/progression.ts`.
+Turn kills, round clears and PvP results into **team XP** and **individual gold**. Raise each team's level. All values are tuning in `data/progression.ts`.
+
+> **4 teams (ADR 0013, built in M6):** one `TeamProgress { team, xp, level, xpToNext }` **per team** (on a team entity, created first in HERO_TEAMS order). `ProgressService.teamLevel(team)` / `grantTeamXp(team, n)` / `teamEntity(team)`; `LevelSource.levelOf(e)` gives a hero its team's level. Kill XP goes to the killer's team; round clears pay gold to each hero of the clearing team and XP to that team (`RewardService.roundClear`). *Planned:* the gold share radius.
 
 ## Components
 
@@ -33,7 +35,7 @@ export const progression = {
   lastHitGoldShare: 0.2,
   roundClear: { gold: 150, goldPerRound: 15, xp: 150, xpPerRound: 30 },
   bossKill: { gold: 400, xp: 400 },
-  duel: { win: { gold: 300 }, draw: { gold: 150 }, loss: { gold: 75 } },
+  pvp: { win: { gold: 300 }, draw: { gold: 150 }, loss: { gold: 100 }, bye: { gold: 150 } },   // per hero of the team
   ultimateUnlockLevel: 5,
 } as const;
 ```
@@ -64,7 +66,7 @@ interface RewardService {
 - HP and mana increase by the max-stat delta (the stats rule).
 - Abilities need no action: their `Scalar`s read the level when evaluated ([abilities](abilities.md#scaling-and-unlocks)).
 
-**Round, boss and duel rewards:** the match director calls `RewardService` at the right moment ([match-director](match-director.md)). Round-clear gold goes to every hero, including dead and disconnected ones. Duels give gold only.
+**Round, boss and PvP rewards:** the match director calls `RewardService` at the right moment ([match-director](match-director.md)). Round-clear gold goes to every hero of the team that cleared, including dead and disconnected ones; a wiped or timed-out team gets none. PvP fights give gold (per hero) and team score, no XP.
 
 **Death and revive:**
 - When a hero dies during a wave, `DeathSystem` adds `Dead` with no timer. The hero stays dead for the rest of the wave.
@@ -77,7 +79,8 @@ Emits `teamLevelUp`, `goldGained`, `unitRespawned` (from Prep). Consumes `unitDi
 ## Tests
 - `xpToNext` and multi-level-up from one big grant. No cap: level 50 is reachable and stats stay finite and clamped.
 - XP from a kill anywhere goes to the pool, even with no hero nearby.
-- Gold split: killer alone; killer plus 2 in radius; a hero out of radius gets no gold; a hero in the duel zone is excluded; rounding is deterministic.
+- Gold split: killer alone; killer plus 2 in radius; a hero out of radius gets no gold; a hero of another team (another arena) is excluded; rounding is deterministic.
+- Per-team XP: a kill in `arena2` raises only team 2's level.
 - Team level-up recomputes every hero's stats once, and heals them by the delta.
 - Dead heroes stay dead until Prep. Prep revives everyone instantly.
 

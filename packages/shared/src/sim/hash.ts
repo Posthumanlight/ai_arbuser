@@ -4,6 +4,8 @@ import { statIndex } from './stats/stats';
 import { AttackState } from './combat/autoAttack';
 import { Projectile } from './combat/projectile';
 import { Statuses } from './status/statuses';
+import { MatchState } from './match/matchState';
+import { TeamWave } from './match/teamWave';
 
 const MOVE_SPEED = statIndex('moveSpeed');
 
@@ -18,6 +20,11 @@ export function hashWorld(world: World, tick: number): string {
     }
   };
   feed(`t${tick}`);
+  for (const e of world.query(MatchState).entities) {
+    const m = world.getOrThrow(e, MatchState);
+    feed(`|m${m.phase}${m.round}@${m.phaseEndsAt}`);
+  }
+  for (const e of world.query(TeamWave).entities) feed(`|w${e}${world.getOrThrow(e, TeamWave).outcome}`);
   for (const e of ids) {
     const p = world.getOrThrow(e, Position);
     const m = world.get(e, Motion);

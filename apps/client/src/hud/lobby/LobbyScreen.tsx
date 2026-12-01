@@ -1,0 +1,61 @@
+import type { LobbyView } from './lobbyModel';
+import { HUD_ACCENT, HUD_BORDER, HUD_FONT, HUD_MUTED, HUD_PANEL_BG, HUD_TEXT, HUD_TOUCH_PX, safe } from '../theme';
+
+const TEAM_LABEL = (i: number) => `Team ${i + 1}`;
+/** Short label for a session id (no names in v1). */
+const who = (id: string) => id.slice(0, 5);
+
+export interface LobbyScreenProps {
+  readonly view: LobbyView;
+  readonly pick: (slot: number) => void;
+  readonly start: () => void;
+}
+
+/** The match lobby (ADR 0013): 4 team columns of 3 slots; tap a free slot to take it; the host starts. Touch-first. */
+export function LobbyScreen({ view, pick, start }: LobbyScreenProps) {
+  return (
+    <div
+      data-testid="lobby"
+      style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '16px', padding: `${safe.top(12)} ${safe.right(12)} ${safe.bottom(12)} ${safe.left(12)}`, background: 'rgba(10,12,20,0.88)', color: HUD_TEXT, font: HUD_FONT, zIndex: 50 }}
+    >
+      <strong style={{ fontSize: '22px' }}>Pick a team slot</strong>
+      <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
+        {view.teams.map((t, i) => (
+          <div key={t.team} data-testid={`lobby-team-${t.team}`} style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px', minWidth: '140px', background: HUD_PANEL_BG, border: HUD_BORDER, borderRadius: '10px' }}>
+            <span style={{ color: HUD_ACCENT }}>{TEAM_LABEL(i)}</span>
+            {t.slots.map((s) => (
+              <button
+                key={s.slot}
+                data-testid={`lobby-slot-${s.slot}`}
+                disabled={!s.free && !s.mine}
+                onClick={() => s.free && pick(s.slot)}
+                style={{
+                  minHeight: `${HUD_TOUCH_PX}px`,
+                  background: s.mine ? 'rgba(242,181,66,0.25)' : 'transparent',
+                  color: s.free ? HUD_MUTED : HUD_TEXT,
+                  border: s.mine ? `2px solid ${HUD_ACCENT}` : HUD_BORDER,
+                  borderRadius: '8px',
+                  font: HUD_FONT,
+                }}
+              >
+                {s.free ? 'Free — tap to join' : s.mine ? 'You' : who(s.occupant!)}
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
+      {view.isHost ? (
+        <button
+          data-testid="lobby-start"
+          disabled={!view.canStart}
+          onClick={start}
+          style={{ minHeight: `${HUD_TOUCH_PX}px`, padding: '0 28px', background: view.canStart ? HUD_ACCENT : 'rgba(255,255,255,0.08)', color: view.canStart ? '#1a1406' : HUD_MUTED, border: 'none', borderRadius: '10px', font: HUD_FONT, fontSize: '18px' }}
+        >
+          Start match
+        </button>
+      ) : (
+        <span style={{ color: HUD_MUTED }}>Waiting for the host to start…</span>
+      )}
+    </div>
+  );
+}

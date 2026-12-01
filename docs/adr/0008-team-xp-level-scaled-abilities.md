@@ -1,6 +1,6 @@
 # ADR 0008: Team-shared XP and level-scaled ability formulas
 
-**Status:** accepted (owner decision, 2026-11-26)
+**Status:** accepted (owner decision, 2026-11-26). **Amended by [ADR 0013](0013-four-teams-team-score-race.md):** with 4 teams, each team has its own XP pool and team level; everything below applies per team.
 
 ## Context
 The first draft had per-hero XP, a level cap of 15, and ability ranks bought with ability points. The owner wants progression to be a team effort, with less per-player bookkeeping on a phone screen.

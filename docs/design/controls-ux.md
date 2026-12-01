@@ -16,7 +16,7 @@
 | Ability Q/W/E/R | Tap = **quick-cast** (auto-target: nearest/best in range). Drag from the button = **aim** (ground line indicator), release to cast; the cancel zone is the button itself: release back over it to abort. M4: Q only (64 px, bottom-right) | Q/W/E/R. Smart-cast (instant at cursor) or normal (show indicator, click to confirm), selectable in settings. M4: Q smart-cast only |
 | Item active | Item buttons above the ability cluster | Keys 1–6 |
 | Shop | Shop button (Prep only) | B |
-| Camera | Locked on own hero; spectate toggle in duels | Space = recenter; optional free cam with edge pan |
+| Camera | Locked on own hero; spectate toggle during PvP fights | Space = recenter; optional free cam with edge pan |
 | Ping (later) | Long-press the minimap or a world position | Alt + click |
 
 **Aim assist (mobile):** quick-cast picks a target with a shared selector: unit abilities take the lowest-HP enemy in range, area abilities the densest enemy cluster in range. Direction abilities aim at the nearest enemy, or straight ahead if none is in range.
@@ -25,8 +25,8 @@
 
 ```
 ┌───────────────────────────────────────────────────────────────┐
-│ [Round 7/12] [Team Lv 9 ▓▓▓░]    [Wave: 23 left]   [≡] [⚙]   │
-│ [ally portraits ×4: HP bars]                                  │
+│ [Round 7/12] [Team Lv 9 ▓▓▓░] [Wave 23 left 0:41] [≡] [⚙]  │
+│ [ally portraits ×2: HP bars]   [teams: 1st 820 · 2nd 790 …]   │
 │                                                               │
 │                    (world: hero, creeps,                      │
 │                     floating HP bars, status icons)           │
@@ -42,6 +42,12 @@
 - Safe-area insets are respected. Portrait shows a "rotate your device" prompt.
 - Cooldowns are shown as a radial sweep plus seconds. Out-of-mana is greyed out with a blue tint.
 
+**Lobby and match HUD (M6, Preact):**
+- **Lobby:** 4 team columns of 3 slots (≥ 44 px). Tap a free slot to take it (yours is highlighted); the host sees **Start match**.
+- **Match HUD:** a top banner with the round (x/12), the phase, the countdown and the team level, and a standings strip below it: each active team's points, plus during a wave its creeps left or its outcome.
+- **Down:** a dead hero during a wave sees "Down — back at the next Prep".
+- **End:** a "Match over" panel with the placings.
+
 **Shop and inventory (M5, Preact HUD):**
 - A **Shop** button with the gold count sits right above the Q button (touch); **B** toggles the shop and **Esc** closes it (desktop). Opening the shop never moves the hero, and the game keeps running behind it.
 - The shop is a centred panel: category tabs (All, Attack, Magic, Defense, Utility) and item cards with the effective price (a recipe shows the list price struck through and the price after owned components), the stat lines and the passive text, all generated from data. A card that can't be bought says why ("Not enough gold", "Inventory full").
@@ -53,7 +59,8 @@
 - Hit flash on the model, plus an additive flinch on the hit clip ([rendering-animation.md](../architecture/systems/rendering-animation.md)).
 - Telegraphs: ground decals that fill up over the cast time. Red for enemy, team colour for allies.
 - Audio: punchy fantasy/sci-fi sounds (impacts, arcane hums, energy zaps). Audio is unlocked on the first touch.
-- Team level-up: a short banner plus a glow on every hero. No action needed (abilities scale automatically).
+- Team level-up: a short banner plus a glow on every hero of the team. No action needed (abilities scale automatically).
+- Team race: a compact standings strip (each team's score and wave progress), and a banner when another team clears its wave.
 
 ## Open questions
 - ~~Optional "tap to move" on mobile?~~ Resolved (M2): no. Mobile is joystick only.

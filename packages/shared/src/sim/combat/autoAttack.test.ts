@@ -152,7 +152,7 @@ describe('AutoAttackSystem', () => {
 
   it('a hero fights its way out of a ring (combat is the way out, ADR 0009)', () => {
     const { t } = setup();
-    const hero = t.sim.spawnUnit(BRUTE.id, { at: { x: 0, y: 0 }, zone: 'arena', team: 'heroes', owner: P });
+    const hero = t.sim.spawnUnit(BRUTE.id, { at: { x: 0, y: 0 }, zone: 'arena', team: 'team1', owner: P });
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       t.sim.spawnUnit(CHASER_UNIT.id, { at: { x: Math.cos(a) * 6, y: Math.sin(a) * 6 }, zone: 'arena', team: 'enemies' });

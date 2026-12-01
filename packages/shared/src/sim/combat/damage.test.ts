@@ -21,7 +21,7 @@ function setup(seed = 1) {
 
 /** Enqueue `effect` from `source` onto `target` (attack origin) and resolve it with one step. */
 function hit(t: TestWorld, source: EntityId, target: EntityId, effect: DamageEffect): readonly SimEvent[] {
-  const ctx = createEffectContext(t.sim.world, t.sim.stats, source, { kind: 'attack', id: 'test' }, t.sim.progress.teamLevel(), { target });
+  const ctx = createEffectContext(t.sim.world, t.sim.stats, source, { kind: 'attack', id: 'test' }, t.sim.progress.levelOf(source), { target });
   t.sim.services.effects.enqueue(effect, ctx);
   return t.sim.step([]).events;
 }
@@ -87,7 +87,7 @@ describe('DamageService through the effect pipeline', () => {
     const events = t.sim.step([]).events;
     expect(events.filter((e) => e.type === 'damageDealt')).toHaveLength(1);
     // DeathSystem consumes Dying in the same tick: the credit shows on unitDied.
-    expect(events.filter((e) => e.type === 'unitDied')).toEqual([{ type: 'unitDied', unit: c, killer: hero }]);
+    expect(events.filter((e) => e.type === 'unitDied')).toEqual([{ type: 'unitDied', unit: c, killer: hero, kind: 'creep', defId: 'unit.chaser', rank: 'normal' }]);
   });
 
   it('inactive target takes no damage', () => {

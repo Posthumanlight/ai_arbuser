@@ -24,6 +24,8 @@ export const DEBUG_MSG = {
   heroStats: 'debug:heroStats',
   /** `{}`: grant ECONOMY.debugGold to the sender's hero. */
   gold: 'debug:gold',
+  /** `{}`: end the current match phase now (a wave times out every unfinished team). */
+  skipPhase: 'debug:skipPhase',
 } as const;
 
 /** Payload of `debug:heroStats`: the own hero's numbers for the dev stat panel. */
@@ -45,6 +47,14 @@ export interface HeroStatsData {
 /** How many traced hits `debug:heroStats` carries. */
 export const HERO_TRACE_LIMIT = 5;
 
+/** Lobby messages (client → server, before the match starts), parsed by hand. */
+export const LOBBY_MSG = {
+  /** `{ slot }`: take a team slot (0..11; team = floor(slot / 3)). */
+  pick: 'lobby:pick',
+  /** `{}`: the host starts the match. */
+  start: 'lobby:start',
+} as const;
+
 /** Gameplay messages (client → server), parsed by hand (never Colyseus validate()). */
 export const GAME_MSG = {
   /** `{ slot, x, y }`: cast the ability in `slot` toward the sim point (x, y). */
@@ -59,6 +69,8 @@ export const GAME_MSG = {
 export const SERVER_MSG = {
   /** `{ reason }` (a ShopRejection): the client's own buy/sell was refused. */
   shopRejected: 'shop:rejected',
+  /** `{ slots, host, phase }`: the lobby (slots hold session ids, '' = free; phase waiting | playing | sandbox). */
+  lobbyState: 'lobby:state',
 } as const;
 
 /**
@@ -69,6 +81,14 @@ export const MAX_COMMANDS_PER_TICK = 4;
 
 /** Largest `n` accepted by `debug:spawnChasers`. */
 export const DEBUG_MAX_CHASERS = 200;
+
+/**
+ * Options for joining the match room (client and tests share it). Matchmaking filters on `sandbox`, and Colyseus
+ * only filters on keys that are present, so the value is always explicit: `{}` would match sandbox rooms too.
+ */
+export function joinOptions(sandbox: boolean): { sandbox: boolean } {
+  return { sandbox };
+}
 
 /** Colyseus room name for a match. */
 export const MATCH_ROOM = 'match';

@@ -138,7 +138,7 @@ type TargetSelector =
   | { kind: 'line'; length: Scalar; width: number; filter: TargetFilter; max?: number }
   | { kind: 'areaContents'; filter: TargetFilter };                          // inside the current Area
 ```
-Every selector applies `canInteract(source, unit, filter)`: team, **same zone**, targetable and alive. Duel isolation therefore comes for free ([match-director](match-director.md#duel-orchestration)).
+Every selector applies `canInteract(source, unit, filter)`: team, **same zone**, targetable and alive. Team-arena and PvP isolation therefore come for free ([match-director](match-director.md#teams-and-arenas)).
 
 **As built (M4):** `selectTargets(env, query, out)` works over a `TargetEnv` interface implemented on the server (world + spatial hash) and on the client (mirror, for aim assist): one implementation, both sides. A unit is inside a shape when its body overlaps it. `nearest` sorts from the shape's origin; ties go to the lower entity id. `firstOnRay` sweeps a circle along a segment and reports the first unit it touches, unless a pillar or the zone edge comes first (skillshots, line checks). Cast rejections are a unit-addressed `castRejected { unit, slot, reason }` event (`noAbility`, `dead`, `locked`, `cooldown`, `mana`, `busy`).
 

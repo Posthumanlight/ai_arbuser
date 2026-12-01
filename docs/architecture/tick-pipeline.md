@@ -22,10 +22,10 @@ flowchart LR
 | 7 | `effects` | `EffectResolveSystem` | Drains the effect queue: runs handlers, fires triggers (which may enqueue more), with a depth guard ([triggers](systems/triggers.md)) |
 | 8 | `stats` | `StatRecomputeSystem`, `CcFlagsSystem`, `RegenSystem` | Recomputes dirty stats, derives `canMove/canAttack/canCast`, and applies regeneration ([stats-modifiers](systems/stats-modifiers.md)) |
 | 9 | `death` | `DeathSystem`, `RewardSystem`, `LifetimeSystem` | HP ≤ 0 → `unitDied` (heroes stay `Dead` until Prep), team XP + gold bounty, expired summons and areas ([progression](systems/progression.md)) |
-| 10 | `director` | `MatchDirectorSystem`, `SpawnerSystem`, `DuelSystem` | Match state machine (Prep revives, wipe → defeat), spawning, duel orchestration ([match-director](systems/match-director.md)) |
+| 10 | `director` | `MatchDirectorSystem` (its wave handler runs the chunk spawner), `TeamFightSystem` (M7) | Global match phases (Prep revives; per-team wave outcome: cleared, wiped or timed out), chunked spawning per team arena, team-fight orchestration ([match-director](systems/match-director.md)) |
 | 11 | `score` | `ScoreSystem` | Turns this tick's events into score ([match-director](systems/match-director.md#score)) |
 
-**As built (M5):** intents → `IntentIngestSystem` (buy/sell go to the shop queue, even for a dead hero); ai → `ChaserBrainSystem`; casting → `ShopSystem` (always open in M5: `ShopRules`), `CastSystem` (fires `onCast`); movement → spatial index, occupancy, flow field, engagement slots, path, steering, integrate, spatial index; combat → `AutoAttackSystem`, `ProjectileSystem`; status → `StatusTickSystem` (pulses, expiry); effects → `EffectResolveSystem` (DamageService fires damage triggers; their effects resolve in the same drain); stats → `StatRecomputeSystem`, `RegenSystem`; death → `DeathSystem` (`onKill`, bounty XP + gold through `RewardService`, timed statuses cleared on hero death); director → `RespawnSystem` (demo rule). `CcFlagsSystem`, areas, round rewards and the match director are *planned*.
+**As built (M6):** intents → `IntentIngestSystem` (buy/sell go to the shop queue, even for a dead hero); ai → `ChaserBrainSystem`; casting → `ShopSystem` (always open in M5: `ShopRules`), `CastSystem` (fires `onCast`); movement → spatial index, occupancy, flow field, engagement slots, path, steering, integrate, spatial index; combat → `AutoAttackSystem`, `ProjectileSystem`; status → `StatusTickSystem` (pulses, expiry); effects → `EffectResolveSystem` (DamageService fires damage triggers; their effects resolve in the same drain); stats → `StatRecomputeSystem`, `RegenSystem`; death → `DeathSystem` (`onKill`, bounty XP + gold through `RewardService`, timed statuses cleared on hero death); director → `RespawnSystem` (sandbox only), `MatchDirectorSystem` (match phases; the wave handler runs the chunk spawner and decides each team's outcome); score → `ScoreSystem` (reads this tick's events). `CcFlagsSystem`, areas and the PvP phase are *planned*.
 
 **Why this order:**
 - Decisions (1–2) come before actions (3–5).
@@ -83,10 +83,12 @@ type SimEvent =
   | { type: 'itemBought' | 'itemSold'; player: PlayerId; item: ItemId }
   | { type: 'intentRejected'; player: PlayerId; reason: RejectReason }
   | { type: 'matchPhaseChanged'; phase: MatchPhase; round: number }
-  | { type: 'duelStarted'; a: PlayerId; b: PlayerId }
-  | { type: 'duelEnded'; winner?: PlayerId; loser?: PlayerId; draw: boolean }
+  | { type: 'teamWaveCleared'; team: TeamId; round: number; timeLeft: number }
+  | { type: 'teamWaveFailed'; team: TeamId; round: number; reason: 'wipe' | 'timeout' }
+  | { type: 'teamFightStarted'; a: TeamId; b: TeamId }
+  | { type: 'teamFightEnded'; winner?: TeamId; loser?: TeamId; draw: boolean }
   | { type: 'bossPhaseChanged'; boss: EntityId; phase: number }
-  | { type: 'matchEnded'; result: 'victory' | 'defeat' };
+  | { type: 'matchEnded'; placings: TeamId[] };   // 1st → 4th by team score
 ```
 
 **Rules:**

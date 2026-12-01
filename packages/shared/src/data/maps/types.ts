@@ -1,6 +1,7 @@
 import type { Vec2 } from '../../math/vec2';
 
-export type ZoneId = 'arena' | 'duel';
+/** A map zone id from map data (`arena`, `duel` in the sandbox map; `arena1`…`arena4`, `pvp` in MATCH_MAP). Validated by the registry. */
+export type ZoneId = string;
 
 export type ZoneShape =
   | { readonly kind: 'circle'; readonly cx: number; readonly cy: number; readonly r: number }

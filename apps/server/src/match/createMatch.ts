@@ -1,4 +1,4 @@
-import { ARENA_MAP, SYNCED_COMPONENTS, UNIT_DEFS, buildRegistry, createSimulation, type Simulation, type System } from '@arena/shared';
+import { ARENA_MAP, MATCH_MAP, ROUNDS, SYNCED_COMPONENTS, UNIT_DEFS, buildRegistry, createSimulation, type Simulation, type System } from '@arena/shared';
 import { buildNetSchemas, type MatchStateLike } from '../sync/buildNetSchemas';
 import { SyncAdapter } from '../sync/SyncAdapter';
 
@@ -8,11 +8,14 @@ export interface Match {
   readonly adapter: SyncAdapter;
 }
 
-/** Server composition root for one match: data → simulation → schemas → sync adapter. */
-export function createMatch(seed: number, extraSystems: readonly System[] = []): Match {
-  const data = buildRegistry({ units: UNIT_DEFS, map: ARENA_MAP });
-  const sim = createSimulation({ seed, data, extraSystems });
-  const schemas = buildNetSchemas(SYNCED_COMPONENTS);
+/**
+ * Server composition root for one match: data → simulation → schemas → sync adapter.
+ * `match`: 4 team arenas + the round table, started from the lobby. `sandbox`: free play on the single arena.
+ */
+export function createMatch(seed: number, extraSystems: readonly System[] = [], mode: 'match' | 'sandbox' = 'match'): Match {
+  const data = mode === 'match' ? buildRegistry({ units: UNIT_DEFS, map: MATCH_MAP, rounds: ROUNDS }) : buildRegistry({ units: UNIT_DEFS, map: ARENA_MAP });
+  const sim = createSimulation({ seed, data, extraSystems, mode });
+  const schemas = buildNetSchemas(SYNCED_COMPONENTS, { filtered: true });
   const state = new schemas.MatchState() as unknown as MatchStateLike;
   const adapter = new SyncAdapter(sim.world, SYNCED_COMPONENTS, schemas, state);
   return { sim, state, adapter };

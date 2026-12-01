@@ -62,6 +62,12 @@ import { findFreeSpot } from './spawn/findFreeSpot';
 import { ProgressService } from './progression/progressService';
 import { TeamProgress } from './progression/teamProgress';
 import { xpToNext } from '../data/progression';
+import { DEFAULT_HERO_ID, HERO_TEAMS, type HeroTeamId } from '../data/teams';
+import { MatchState } from './match/matchState';
+import { idleTeamWave, TeamWave } from './match/teamWave';
+import { emptyTeamScore, Score, TeamScore } from './match/score';
+import { createScoreSystem } from './match/scoreSystem';
+import { createMatchDirectorSystem, MatchService } from './match/matchService';
 import { createStatsData } from './stats/stats';
 import { StatusService } from './status/statusService';
 import { createStatusTickSystem } from './status/statusTickSystem';
@@ -96,6 +102,11 @@ export interface Simulation {
   readonly stats: StatService;
   /** Team XP and level. */
   readonly progress: ProgressService;
+  /**
+   * Starts the match (match mode only): each player's hero spawns in its team's arena; returns the heroes.
+   * Teams without players sit the match out.
+   */
+  startMatch(rosters: Partial<Record<HeroTeamId, readonly PlayerId[]>>): Map<PlayerId, EntityId>;
   step(inbox: readonly QueuedIntent[]): StepResult;
   spawnUnit(defId: string, o: SpawnOptions): EntityId;
   despawn(e: EntityId): void;
@@ -107,12 +118,19 @@ export interface SimulationOptions {
   readonly data: DataRegistry;
   /** Additional systems (tests, later milestones). Run after built-ins within their phase. */
   readonly extraSystems?: readonly System[];
-  /** Shop availability and refunds; default: always open (M5 demo rule). */
+  /** Shop availability and refunds; default: always open in sandbox, the match rules in a match. */
   readonly shopRules?: ShopRules;
+  /**
+   * `sandbox` (default): free play, no match, 5 s respawn. `match`: the match director runs once
+   * `startMatch` is called (lobby until then); heroes revive at Prep.
+   */
+  readonly mode?: 'sandbox' | 'match';
+  /** The hero every player gets until hero select exists. */
+  readonly heroDefId?: string;
 }
 
 /** Built-in systems in registration order (order within a phase matters). */
-function defaultSystems(): System[] {
+function defaultSystems(mode: 'sandbox' | 'match'): System[] {
   return [
     createIntentIngestSystem(),
     createSpatialIndexSystem(), // fresh neighbours for avoidance + move resolution
@@ -133,7 +151,9 @@ function defaultSystems(): System[] {
     createStatRecomputeSystem(), // phase stats: dirty units only
     createRegenSystem(), // phase stats, after recompute: never above the new max
     createDeathSystem(), // phase death: Dying → dead hero / removed creep (+ bounty XP)
-    createRespawnSystem(), // phase director: dead heroes come back after RESPAWN_SECONDS
+    ...(mode === 'sandbox' ? [createRespawnSystem()] : []), // phase director: sandbox only — dead heroes back after RESPAWN_SECONDS
+    createMatchDirectorSystem(), // phase director: the match phases (no-op in sandbox)
+    createScoreSystem(), // phase score: hero and team score from this tick's events
   ];
 }
 
@@ -141,17 +161,31 @@ function defaultSystems(): System[] {
 export function createSimulation(o: SimulationOptions): Simulation {
   const world = new World();
   const events = new EventQueue();
-  // Singleton match entity, created first: holds the shared team progress (progression.md).
+  // One entity per hero team, created first in HERO_TEAMS order: each holds its team's progress (ADR 0013).
+  const teamEntities = new Map<HeroTeamId, EntityId>();
+  for (const team of HERO_TEAMS) {
+    const te = world.create();
+    world.add(te, TeamProgress, { team, xp: 0, level: 1, xpToNext: xpToNext(1) });
+    world.add(te, TeamWave, idleTeamWave());
+    world.add(te, TeamScore, emptyTeamScore());
+    teamEntities.set(team, te);
+  }
+  // The match singleton: the global phase (sandbox in free play, lobby until a match starts).
+  const mode = o.mode ?? 'sandbox';
   const matchEntity = world.create();
-  world.add(matchEntity, TeamProgress, { xp: 0, level: 1, xpToNext: xpToNext(1) });
+  world.add(matchEntity, MatchState, { phase: mode === 'match' ? 'lobby' : 'sandbox', round: 0, phaseEndsAt: 0 });
   world.flush();
-  const teamLevel = { teamLevel: (): number => world.getOrThrow(matchEntity, TeamProgress).level };
+  const match = new MatchService(world, matchEntity, teamEntities);
+  // Read lazily: the progress service is built after the stat service that needs the levels.
+  let progressRef: ProgressService | null = null;
+  const teamLevel = { levelOf: (e: EntityId): number => progressRef!.levelOf(e) };
   const map = o.data.map();
   const nav = new NavGrid(map);
   const statService = new StatService(world, teamLevel);
   const spatial = new SpatialHash();
   const zones = new Map<ZoneId, ZoneShape>(map.zones.map((z) => [z.id, z.shape]));
-  const progress = new ProgressService(world, events, statService, matchEntity);
+  const progress = new ProgressService(world, events, statService, teamEntities);
+  progressRef = progress;
   const effects = new EffectQueue();
   // Read at fire time (after `ctx` below exists): procs use the sim tick and seeded rng.
   const triggers = new TriggerIndex(world, statService, teamLevel, effects, { tick: () => ctx.tick, rng: (): Rng => ctx.rng });
@@ -175,13 +209,14 @@ export function createSimulation(o: SimulationOptions): Simulation {
     statuses,
     triggers,
     items: new ItemService(world, o.data, statService, statuses, teamLevel),
-    shopRules: o.shopRules ?? alwaysOpenShop,
+    shopRules: o.shopRules ?? (mode === 'match' ? match.shopRules() : alwaysOpenShop),
+    match,
     shopRequests: new ShopRequests(),
   };
 
   const moveEnv = createWorldEnv(world, services);
   const byPhase = new Map<SimPhase, System[]>(SIM_PHASES.map((p) => [p, []]));
-  for (const s of [...defaultSystems(), ...(o.extraSystems ?? [])]) byPhase.get(s.phase)!.push(s);
+  for (const s of [...defaultSystems(mode), ...(o.extraSystems ?? [])]) byPhase.get(s.phase)!.push(s);
 
   const ctx: { -readonly [K in keyof SimContext]: SimContext[K] } = {
     tick: 0,
@@ -189,11 +224,12 @@ export function createSimulation(o: SimulationOptions): Simulation {
     rng: createRng(o.seed),
     data: o.data,
     events,
+    eventLog: events,
     inbox: [],
     services,
   };
 
-  return {
+  const sim: Simulation = {
     world,
     services,
     stats: services.stats,
@@ -234,6 +270,7 @@ export function createSimulation(o: SimulationOptions): Simulation {
       if (s.owner !== undefined) world.add(e, Owner, { player: s.owner });
       if (def.kind === 'hero') {
         world.add(e, Wallet, { gold: 0 });
+        world.add(e, Score, { damage: 0, kills: 0, total: 0 });
         world.add(e, Inventory, emptyInventory());
       }
       if (def.abilities) {
@@ -257,10 +294,17 @@ export function createSimulation(o: SimulationOptions): Simulation {
       return e;
     },
 
+    startMatch(rosters) {
+      if (mode !== 'match') throw new Error('startMatch needs a simulation in match mode');
+      return match.begin(ctx, rosters, o.heroDefId ?? DEFAULT_HERO_ID);
+    },
+
     despawn(e) {
       despawnUnit(world, services, events, e);
     },
 
     stateHash: () => hashWorld(world, ctx.tick),
   };
+  match.bindSpawn((defId, s) => sim.spawnUnit(defId, s));
+  return sim;
 }

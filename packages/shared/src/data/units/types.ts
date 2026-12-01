@@ -1,6 +1,7 @@
 import type { UnitKindId } from '../../sim/components/core';
 import type { AbilitySlot } from '../../sim/abilities/types';
 import type { StatBlock } from '../../sim/stats/stats';
+import type { Scalar } from '../scalar';
 
 export interface BrainDef {
   readonly kind: 'chaser';
@@ -31,6 +32,10 @@ export interface UnitDef {
   readonly attack?: { readonly kind: 'melee'; readonly windupFrac: number };
   /** Ability ids per slot (heroes). */
   readonly abilities?: Partial<Record<AbilitySlot, string>>;
+  /** An optional hero-specific resource (ADR 0014); `id` names a ResourceDef. `max`/`regen` per second are Scalars of team level and stats. */
+  readonly resource?: { readonly id: string; readonly max: Scalar; readonly regen?: Scalar; readonly start: 'full' | 'empty' };
+  /** Score rank of an enemy (data/score.ts): elites and bosses score more. Omitted: a normal creep. */
+  readonly rank?: 'elite' | 'boss';
   /** Rewards for killing this unit: team XP, and gold to the killing hero. */
   readonly bounty?: { readonly xp: number; readonly gold?: number };
 }

@@ -17,8 +17,8 @@ export interface AbilityDef {
   readonly id: string;
   readonly targeting: TargetingDef;
   readonly range: Scalar;
-  /** Mana. */
-  readonly cost?: Scalar;
+  /** A hero-specific resource cost (ADR 0014); omitted = free (cooldown-limited). `resource` names a ResourceDef the caster declares. */
+  readonly cost?: { readonly resource: string; readonly amount: Scalar };
   /** Seconds; abilityHaste applies: `ticks × 100 / (100 + haste)`. */
   readonly cooldown: Scalar;
   /** Seconds; 0 or omitted = instant. */

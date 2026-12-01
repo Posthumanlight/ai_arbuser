@@ -64,12 +64,22 @@ export const debugSend = (page: Page, type: string, message: unknown = {}): Prom
 export const drawCalls = (page: Page): Promise<number> =>
   page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.drawCalls() ?? 0);
 
-/** Opens the game and waits until the own unit exists; returns its starting position. */
+/** Opens a sandbox (free play) room and waits until the own unit exists; returns its starting position. `query` adds params (`?chasers=N`). */
 export async function joinAndWait(page: Page, query = ''): Promise<Vec2> {
-  await page.goto(`/${query}`);
+  const extra = query.startsWith('?') ? `&${query.slice(1)}` : query;
+  await page.goto(`/?sandbox=1${extra}`);
   await expect.poll(() => entityCount(page), { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
   await expect.poll(() => ownPosition(page), { timeout: 15_000 }).not.toBeNull();
   return (await ownPosition(page))!;
 }
+
+/** The match HUD model (match rooms). */
+export interface MatchInfo {
+  phase: string;
+  round: number;
+  standings: { team: string; total: number; outcome: string; alive: number; mine: boolean }[];
+  placings: string[] | null;
+}
+export const matchInfo = (page: Page): Promise<MatchInfo | null> => page.evaluate(() => (window as unknown as { __debug?: { match(): MatchInfo } }).__debug?.match() ?? null);
 
 export const dist = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);

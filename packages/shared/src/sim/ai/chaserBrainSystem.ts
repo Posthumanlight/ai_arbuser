@@ -84,6 +84,7 @@ export function createChaserBrainSystem(): System {
     name: 'ChaserBrainSystem',
     phase: 'ai',
     run(world, ctx) {
+      if (ctx.services.match.phase() === 'end') return; // the match is over: enemies stand still
       for (const e of world.query(Brain, Position, Zone, Motion, UnitKind).entities) {
         const brain = world.getOrThrow(e, Brain);
         if (ctx.tick < brain.nextThinkAt) continue;

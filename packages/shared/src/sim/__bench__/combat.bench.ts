@@ -33,7 +33,7 @@ function measure(): number[] {
   const start: System = { name: 'CombatProbeStart', phase: 'movement', run: () => void (t0 = performance.now()) };
   const stop: System = { name: 'CombatProbeStop', phase: 'death', run: () => void samples.push(performance.now() - t0) };
   const sim = createSimulation({ seed: 1, data: buildRegistry({ units: [DUMMY_UNIT, CHASER_UNIT], map: ARENA_MAP }), extraSystems: [start, stop] });
-  HEROES.forEach((at, i) => sim.spawnUnit(DUMMY_UNIT.id, { at, zone: 'arena', team: 'heroes', owner: `bench${i}` as PlayerId }));
+  HEROES.forEach((at, i) => sim.spawnUnit(DUMMY_UNIT.id, { at, zone: 'arena', team: 'team1', owner: `bench${i}` as PlayerId }));
   for (let i = 0; i < CHASERS; i++) {
     const a = (i / CHASERS) * Math.PI * 2;
     const r = 11 + (i % 5) * 0.8;

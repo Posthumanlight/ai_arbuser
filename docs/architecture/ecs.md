@@ -93,8 +93,8 @@ Components are defined next to the system that owns them (cohesion). Each system
 | `Position` | `x, y` | yes, quantized |
 | `Facing` | `angle` | yes, quantized to a byte |
 | `Collider` | `radius` (no mass) | radius |
-| `Team` | `team: 'heroes' \| 'enemies' \| 'neutral'` | yes |
-| `Zone` | `zone: 'arena' \| 'duel'` | yes |
+| `Team` | `team: 'team1'…'team4' \| 'enemies' \| 'neutral'` (ADR 0013) | yes |
+| `Zone` | `zone: 'arena1'…'arena4' \| 'pvp'` (one arena per team in MATCH_MAP; `'arena'`, `'duel'` in the sandbox map) | yes |
 | `Owner` | `playerId` | yes |
 | `UnitKind` | `kind: 'hero' \| 'creep' \| 'boss' \| 'summon'`, `defId` | yes |
 | `Visual` | `visualId` | yes |

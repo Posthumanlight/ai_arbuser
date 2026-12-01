@@ -3,13 +3,12 @@ import type { ZoneId } from '../../data/maps/types';
 import type { Vec2 } from '../../math/vec2';
 import { Team, Zone, type TeamId } from '../components/core';
 import type { StatService } from '../stats/statService';
-import { UnitKind } from '../components/core';
 import type { LevelSource } from '../stats/statService';
 import type { OriginKind } from './types';
 
-/** Level used by a unit's effects: the team level for heroes, 1 for enemies (until rounds give them one). */
-export function unitLevel(world: World, levels: LevelSource, e: EntityId): number {
-  return world.get(e, UnitKind)?.kind === 'hero' ? levels.teamLevel() : 1;
+/** Level used by a unit's effects: its team's level for heroes, 1 for enemies (until rounds give them one). */
+export function unitLevel(_world: World, levels: LevelSource, e: EntityId): number {
+  return levels.levelOf(e);
 }
 
 /**

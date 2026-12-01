@@ -101,7 +101,7 @@ type StatusTag = 'stun' | 'root' | 'silence' | 'disarm' | 'taunt' | 'slow'
   5. Enqueue `onApply` and emit `statusApplied` (if not hidden).
 - **Tick** (`StatusTickSystem`, phase `status`): for each instance, if `nextPulseAt ≤ tick` enqueue the `periodic.effects` (ctx origin `status`, source = applier) and schedule the next pulse. If `expiresAt ≤ tick`, enqueue `onExpire` and remove it.
 - **Remove** (expire, dispel or death): remove modifiers by source, unregister triggers, enqueue `onRemove`, emit `statusRemoved`, and mark dirty.
-- **Death:** remove all non-permanent statuses. **Duel start:** remove all non-permanent statuses.
+- **Death:** remove all non-permanent statuses. **PvP fight start:** remove all non-permanent statuses.
 
 ## Common statuses (shared data, `data/statuses/`)
 `status.stun`, `status.root`, `status.silence`, `status.disarm`, `status.taunt`, `status.slow-{N}`, `status.haste-{N}`, `status.burn`, `status.regen`, `status.shielded` (visual only), `status.enemy-scaling` (hidden, permanent), `status.boss-enrage`, `status.duel-lock` (countdown).

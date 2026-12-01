@@ -36,7 +36,7 @@ async function until(room: MatchRoom, done: () => boolean, maxTicks = 40): Promi
 
 describe('shop over the network', () => {
   it('a buy message updates the synced gold and inventory; a sell refunds 60%', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
     a.send(DEBUG_MSG.gold, {});
@@ -50,7 +50,7 @@ describe('shop over the network', () => {
   });
 
   it('malformed or unknown buy/sell messages are dropped without disconnecting the sender', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
     const before = room.droppedMessages;
@@ -70,7 +70,7 @@ describe('shop over the network', () => {
   });
 
   it('a refused buy is reported to the buyer only (shop:rejected { reason })', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     const b = await colyseus.connectTo(room);
     const gotA: unknown[] = [];
@@ -86,7 +86,7 @@ describe('shop over the network', () => {
   });
 
   it('a burst of commands is capped per client per tick, with at most one rejection reply per tick', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     const got: unknown[] = [];
     a.onMessage(SERVER_MSG.shopRejected, (m: unknown) => got.push(m));
@@ -103,7 +103,7 @@ describe('shop over the network', () => {
 
   it('debug gold is ignored without ARENA_DEBUG', async () => {
     delete process.env.ARENA_DEBUG;
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     await ticks(room, 1);
     a.send(DEBUG_MSG.gold, {});
@@ -112,7 +112,7 @@ describe('shop over the network', () => {
   });
 
   it('debug heroStats lists statuses and the last traced hits', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
     const a = await colyseus.connectTo(room);
     const got: HeroStatsData[] = [];
     a.onMessage(DEBUG_MSG.heroStats, (m: HeroStatsData) => got.push(m));

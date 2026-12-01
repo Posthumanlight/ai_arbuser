@@ -42,7 +42,7 @@ interface ItemDef {
 ## Algorithm
 
 **Buy** (`buyItem` intent):
-1. Gate: `ShopSystem` asks the match director `isShopOpen(player)`. That is true in Prep and for spectators during Duel ([match-director](match-director.md)).
+1. Gate: `ShopSystem` asks the match director `isShopOpen(player)`. That is true in Prep and for spectating teams during PvP ([match-director](match-director.md)).
 2. Recipe resolution, a pure function `resolvePurchase(inventory, def)`:
    - It consumes owned components (each component's own components count, recursively), and computes `price = def.cost − Σ consumed costs`.
    - It needs a free slot after consuming components.

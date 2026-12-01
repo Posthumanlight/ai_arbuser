@@ -11,8 +11,6 @@ const OPEN: StatClamp = { min: 0, max: Infinity };
 export const STAT_CLAMPS: Readonly<Record<StatKey, StatClamp>> = {
   maxHp: OPEN,
   hpRegen: OPEN,
-  maxMana: OPEN,
-  manaRegen: OPEN,
   attackDamage: OPEN,
   abilityPower: OPEN,
   armor: OPEN,

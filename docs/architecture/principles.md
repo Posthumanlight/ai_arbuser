@@ -18,7 +18,7 @@ Every concept below has **exactly one** implementation. If you find yourself wri
 | Message validation | Valibot schemas in `shared/src/net` | Server validation; client typing |
 | Time conversion | `secondsToTicks()` applied once at registry load | Every duration in data |
 | Spatial queries | `SpatialIndex` ([movement](systems/movement.md)) | Selectors, AI perception, separation, rewards share radius |
-| Unit interaction rules (team, zone, targetable) | `canInteract(a, b, filter)` | Selectors, auto-attack, AI, duel isolation |
+| Unit interaction rules (team, zone, targetable) | `canInteract(a, b, filter)` | Selectors, auto-attack, AI, team-arena and PvP isolation |
 
 DRY is about **knowledge**, not text. Two systems that happen to look alike but change for different reasons are not duplicates; don't merge them.
 

@@ -17,7 +17,7 @@ function setup() {
   return { t, hero, chaser, env };
 }
 
-const seeker = (t: TestWorld, self: EntityId) => ({ self, team: 'heroes' as const, zone: 'arena' as const, t });
+const seeker = (t: TestWorld, self: EntityId) => ({ self, team: 'team1' as const, zone: 'arena' as const, t });
 const q = (t: TestWorld, self: EntityId, shape: TargetQuery['shape'], extra: Partial<TargetQuery> = {}): TargetQuery => ({
   seeker: { self, team: seeker(t, self).team, zone: 'arena' },
   filter: { team: 'enemy' },

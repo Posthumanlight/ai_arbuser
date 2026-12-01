@@ -2,7 +2,7 @@
 
 ## Project
 Online, browser-based, **mobile-first** 2.5D arena MOBA. Inspired by the *Life of the Arena* (Warcraft III custom map) game loop:
-5 players, each controlling one hero, fight escalating **creep waves**, periodic **bosses**, and **PvP duels** between rounds.
+**4 teams of 3 players**, each player controlling one hero. Each team fights escalating **creep waves** (spawned in chunks) and periodic **bosses** in **its own arena**, and teams meet in **3v3 PvP fights** between rounds.
 **Art direction:** stylized **fantasy/sci-fi**, in the vein of Heroes of the Storm: readable silhouettes, saturated colours, glowing accents.
 **Characters:** each unit is a rigged, skinned model on a standard skeleton. Models are generated in Meshy.ai and rigged with Meshy or Mixamo. They are animated
 with library clips that code selects, times and blends (ADR 0012, which supersedes ADR 0007's rigid-part "figurine" approach).
@@ -23,7 +23,7 @@ License is currently GPL-3 (owner decision pending).
 - **Colyseus 0.18** (`@colyseus/core`, `@colyseus/schema` 5, client `@colyseus/sdk`). Schema classes are built at runtime with `schema()`, and clients decode via reflection. Movement input uses the Colyseus input channel (`MoveInput` + `sanitize`, server `InputAdapter` → intents). Never use Room `validate()` for messages: it disconnects the sender on an invalid payload.
 - **Client:** Three.js (WebGL2), Vite, HUD as a DOM overlay (Preact). No game engine on top of Three.
 - **Server:** Colyseus (authoritative rooms, `@colyseus/schema` state sync), Node.
-- **Scaling:** Colyseus `RedisPresence` + `RedisDriver` for multi-process / multi-node; one room = one match.
+- **Scaling:** Colyseus `RedisPresence` + `RedisDriver` for multi-process / multi-node; one room = one match (12 players, 4 team arenas as zones of one sim).
 - **Sim core:** custom minimal ECS in `packages/shared`. The sim owns state; one generic **sync adapter** projects components (via their `sync` specs) into Colyseus Schema. See ADR 0001/0002. Movement input rationale: ADR 0010.
 - **Tests:** Vitest (unit + headless sim), Playwright (client smoke incl. mobile emulation), `@colyseus/loadtest` (bots).
 - Pin exact versions in `package.json`; check current Colyseus/Three docs before using APIs — both change between majors.
@@ -40,7 +40,7 @@ packages/shared/    Pure game code (NO three/colyseus/DOM/node imports — ESLin
   src/testing/      createTestWorld (same composition root as the server)
 packages/visuals/   *planned*: skinned GLB loader, clip packs + AnimationController, crowd animator, VFX (client-only)
 e2e/                Playwright smoke (desktop + mobile landscape)
-docs/design/        Game rules — the *what* (match flow, heroes, progression, enemies, duels, controls)
+docs/design/        Game rules — the *what* (match flow, heroes, progression, enemies, PvP team fights, controls)
 docs/architecture/  Code design — the *how* (ECS, tick pipeline, netcode, client, data, testing, systems/)
 docs/adr/           Decision records — the *why*
 ```
@@ -64,7 +64,7 @@ docs/adr/           Decision records — the *why*
 
 *Planned:* `npm run loadtest`.
 
-**Debug tooling:** `npm run dev` loads `apps/server/dev.env` (`ARENA_DEBUG=1`), which enables the `debug:*` messages (spawn/clear chasers, path/flow viz, stats). The client shows them in dev builds only: keys C/X/G (C spawns 3 chasers), on-screen buttons, `?chasers=N`; stat play: keys L (level up), H/M/K (haste/surge/slow stack), N (clear), U (hurt), the S touch drawer, and a stat panel. Combat (M4): right-click an enemy to attack, A + left-click attack-move, Q skillshot at the cursor; mobile: tap an enemy, drag/tap the Q button. `debug:spawnPosts` places two training posts for deterministic tests. Shop (M5): B or the Shop button opens it, tap an inventory slot to sell; dev key O (or the S drawer) grants 500 gold; the stat panel lists modifier sources, statuses and traced hits. A server started without that env ignores them, which also applies to a server reused by `npm run e2e` (the crowd test needs debug mode).
+**Debug tooling:** `npm run dev` loads `apps/server/dev.env` (`ARENA_DEBUG=1`), which enables the `debug:*` messages (spawn/clear chasers, path/flow viz, stats). The client shows them in dev builds only: keys C/X/G (C spawns 3 chasers), on-screen buttons, `?chasers=N`; stat play: keys L (level up), H/M/K (haste/surge/slow stack), N (clear), U (hurt), the S touch drawer, and a stat panel. Combat (M4): right-click an enemy to attack, A + left-click attack-move, Q skillshot at the cursor; mobile: tap an enemy, drag/tap the Q button. `debug:spawnPosts` places two training posts for deterministic tests. Match (M6): the default room is a lobby (pick a team slot, the host presses Start); dev URL `?team=N&start=1` takes a slot and starts; `?sandbox=1` is free play on one arena (what the M2–M5 e2e specs use); key P (or the S drawer) skips the match phase. Shop (M5): B or the Shop button opens it, tap an inventory slot to sell; dev key O (or the S drawer) grants 500 gold; the stat panel lists modifier sources, statuses and traced hits. A server started without that env ignores them, which also applies to a server reused by `npm run e2e` (the crowd test needs debug mode).
 
 ## Architecture rules
 ### Simulation & netcode
@@ -81,16 +81,18 @@ docs/adr/           Decision records — the *why*
   - **MOBA-style collision, no physics** (ADR 0009): no mass and no pushing. Only the mover slides or stops, which is the hard no-overlap guarantee
 
   No physics engine.
-- Interest management: only sync what a client needs (Colyseus `StateView`/filters); keep per-tick bandwidth small (quantize, avoid syncing derived/cosmetic data).
+- Interest management: only sync what a client needs (Colyseus `StateView`/filters): with 4 team arenas, a client gets its own arena, the PvP arena during PvP and team summaries; keep per-tick bandwidth small (quantize, avoid syncing derived/cosmetic data).
 - **Mobile reconnects are normal:** `allowReconnection` (≥ 30 s) on leave; client auto-reconnects on `visibilitychange`/network change; an absent player's hero holds position (or simple AI) instead of being removed.
 - No global mutable state outside rooms — any server process must be able to host any room.
 
 ### Game loop (v1 draft — values live in `src/data`)
-**Co-op survival + individual score race** (ADR 0004):
-- Lobby/quick-match → hero select (no restrictions) → **12 rounds** (Prep/shop → creep wave; bosses on rounds 4, 8, 12) → duel phases after rounds 3, 6, 9 (1v1, one after the other, others spectate). **~20 minutes** is the pacing target.
-- **A wipe is game over** (no lives, for now). Heroes who die stay dead until the next Prep. Beating the final boss = victory.
-- **Team XP and team level** (uncapped, shared by every hero). There are no ability ranks: ability numbers are formulas over team level and stats, e.g. `damage = 5 × level + attackDamage` (ADR 0008). Gold is individual. The shop is open only between rounds.
-- Duels and PvE contribution award **score**, and players are ranked individually at the end. Duels never cost the team anything.
+**4 teams of 3, team score race** (ADR 0013, supersedes ADR 0004):
+- Lobby/quick-match (12 players, 4 teams of 3) → hero select (no restrictions) → **12 rounds**, phases global for all teams (Prep/shop → creep wave, each team in its own arena; bosses on rounds 4, 8, 12) → **PvP phases** after rounds 3, 6, 9: teams paired at random into 3v3 fights, played one at a time while the others spectate. **~20 minutes** is the pacing target.
+- **Waves spawn in chunks**: the next chunk comes on a timer or once the arena is nearly clear, with a cap on creeps alive per arena. A wave has a time limit.
+- **A wipe loses the wave, not the match**: the team's creeps are removed, it gets no round-clear reward, and its heroes revive at the next Prep. Heroes who die stay dead until the next Prep. Every team plays all 12 rounds.
+- **Team XP and team level per team** (uncapped, shared by the team's 3 heroes). There are no ability ranks: ability numbers are formulas over team level and stats, e.g. `damage = 5 × level + attackDamage` (ADR 0008). Gold is individual. The shop is open only between rounds.
+- PvE progress and PvP results award **team score**; teams are ranked 1st–4th at the end (players also see their own contribution). PvP gives rewards only and never weakens a team's PvE.
+- *As built (M6): lobby with team slots, the match loop Prep → chunked Wave → End, per-team level and score. PvP fights come in M7 (the PvP phase passes straight through).*
 - Exact rules: [docs/design/match-flow.md](docs/design/match-flow.md). When code and docs disagree, ask.
 
 ### v1 scope

@@ -11,7 +11,6 @@ Flat stats with per-level growth ([ADR 0003](../adr/0003-flat-stats-growth.md)):
 | Stat | Meaning |
 |---|---|
 | `maxHp`, `hpRegen` | Health and regeneration per second |
-| `maxMana`, `manaRegen` | Ability resource and regeneration per second |
 | `attackDamage` (AD) | Auto-attack damage; scales physical abilities |
 | `abilityPower` (AP) | Scales magical abilities |
 | `armor`, `magicResist` | Reduce physical and magic damage taken |
@@ -25,7 +24,7 @@ Flat stats with per-level growth ([ADR 0003](../adr/0003-flat-stats-growth.md)):
 
 ## Levels
 - Level is uncapped, but the experience needed grows with each level.
-- XP is team-based, not character-based: one **team level** shared by every hero on the map ([ADR 0008](../adr/0008-team-xp-level-scaled-abilities.md)).
+- XP is team-based, not character-based: each of the 4 teams has one **team level** shared by its 3 heroes ([ADR 0008](../adr/0008-team-xp-level-scaled-abilities.md), [ADR 0013](../adr/0013-four-teams-team-score-race.md)).
 - Every level-up gives every hero their own growth stats.
 
 ## Kit structure
@@ -50,11 +49,11 @@ No limitations for now. Any player can pick any hero, and duplicates are allowed
 ## Launch roster (2 heroes, placeholders)
 Each hero needs a full ability design (numbers in data) before implementation.
 
-| Placeholder | Role | Range | Fantasy | Kit sketch |
+| Name | Title | Role/Class | Range | Fantasy | Kit sketch |
 |---|---|---|---|---|
-| **Runeguard** | Tank | Melee | Rune-armored knight with an energy tower-shield (fantasy armor, glowing sci-fi runes) | P: *Bulwark Runes*, which build charges when hit; at 5, gain a shield · Q: *Shield Slam*, damage + stun · W: *Rally Cry*, taunts nearby enemies and gains armor · E: *Aegis Pulse*, shields self and nearby allies · R: *Unbreakable Oath*, a huge armor boost and attacks cleave, but slowed |
-| **Voltshot** | Ranged damage | Ranged | Gunslinger with an arc-rifle that fires lightning-charged bolts | P: *Capacitor*, where casting an ability charges the next attack with bonus magic damage · Q: *Piercing Bolt*, a line skillshot that leaves a slowing static field · W: *Shock Mine*, a delayed trap that roots and damages · E: *Phase Roll*, a short dash · R: *Storm Barrage*, a channelled cone of bolts |
+| **Innae** | DPS/Bruiser | Melee | Vampire fighter, using her claws and blood magic to tear through the enemies| P: *Ravenous*, the lower HP% character have, the more vampirism from abilities she have. · Q: *Evisceration*, dash to the point, deal damage to all enemies passed· W: *Vivisection*, W cone, cuts Q cooldown per target hit, max limit is 3 targets  · E: *Flay*, empowered autoattack, cuts cooldown on Q · R: *Blood Hunt*, hero becames untargetable, loses collision, damages all in aoe, centered on herself|
 
-## Open questions
-- Should heroes use mana, or a per-hero resource? (*draft: mana for all*)
-- Which archetypes come next (support, mage, bruiser)?
+
+
+## Changes
+- Heroes don`t use mana, only hero-specific resources, if present.

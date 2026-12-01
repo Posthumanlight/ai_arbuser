@@ -38,7 +38,7 @@ flowchart TB
 | `ResourceBars` | HP and mana bars over every unit: 4 `InstancedMesh`es (hp bg/fill, mana bg/fill), camera-facing, left-anchored fills tinted by own/ally/enemy colour. Fills come from mirrored `health`/`mana` over the synced `unitStats` maxima (`barFill`). Placeholder for the planned `HealthBarSystem`. |
 | View systems | One per concern (*planned*): `UnitViewSystem` (skinned heroes/bosses; replaces the grey-box `UnitInstances` path), `CrowdViewSystem` (instanced creeps on baked animation textures), `HealthBarSystem`, `TelegraphSystem`, `ProjectileViewSystem`, `AreaViewSystem`, `DamageNumberSystem`. They run every frame. |
 | `AnimationController` | Maps entity state and events to clips on an `AnimationMixer`, fits clip timing to sim timing and crossfades ([rendering-animation](systems/rendering-animation.md)). |
-| HUD | Preact components plus a `@preact/signals` store, fed from the mirror at ≤10 Hz. Never reads the Three.js scene. M5: `hud/store.ts` (`hudSnapshot`, `createHudStore`), `mountHud` (shop button + gold, `ShopPanel`, `InventoryBar`, toast; B/Esc), `shopModel` (pure; prices from the shared `resolvePurchase`), `describe` (stat labels). The Q button and respawn banner are still plain DOM. |
+| HUD | Preact components plus a `@preact/signals` store, fed from the mirror at ≤10 Hz. Never reads the Three.js scene. M5: `hud/store.ts` (`hudSnapshot`, `createHudStore`), `mountHud` (shop button + gold, `ShopPanel`, `InventoryBar`, toast; B/Esc), `shopModel` (pure; prices from the shared `resolvePurchase`), `describe` (stat labels). M6: `hud/lobby/` (`lobbyModel`, `LobbyScreen`), `hud/match/` (`matchModel`: phase, round, countdown, own-team level, standings, placings; `MatchHud`). The client picks the map by mode (`MATCH_MAP`, or `ARENA_MAP` with `?sandbox=1`) for the scene, prediction and targeting. The Q button and respawn banner are still plain DOM. |
 
 ## Interfaces at boundaries (LSP/DIP)
 
@@ -75,7 +75,7 @@ requestAnimationFrame:
   every 100 ms: hudStore.refresh(mirror)
 ```
 
-- **Camera rig:** perspective at ~55° pitch, fixed yaw, follows the own hero with light damping. In duels, spectators get a toggle between their hero and the duel arena. Landscape is primary; portrait shows the rotate prompt.
+- **Camera rig:** perspective at ~55° pitch, fixed yaw, follows the own hero with light damping. During PvP, spectating teams get a toggle between their hero and the PvP arena. Landscape is primary; portrait shows the rotate prompt.
 - **Coordinates:** sim `(x, y)` maps to Three `(x, 0, y)`. One helper `simToWorld()` does this (DRY).
 
 ## Performance (mobile budgets from CLAUDE.md)

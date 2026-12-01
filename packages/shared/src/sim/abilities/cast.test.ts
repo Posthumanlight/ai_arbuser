@@ -75,7 +75,7 @@ describe('casting (Arc Bolt)', () => {
     t.sim.services.ai.push(chaser, { type: 'cast', slot: 'Q', x: 0, y: 0 });
     expect(rejections(run(t, 1))).toEqual(['noAbility']);
 
-    t.sim.spawnUnit(LOCKED_HERO.id, { at: { x: 0, y: 6 }, zone: 'arena', team: 'heroes', owner: 'locked' as PlayerId });
+    t.sim.spawnUnit(LOCKED_HERO.id, { at: { x: 0, y: 6 }, zone: 'arena', team: 'team1', owner: 'locked' as PlayerId });
     t.intent('locked' as PlayerId, { type: 'cast', slot: 'Q', x: 5, y: 6 });
     expect(rejections(run(t, 1))).toEqual(['locked']);
 
@@ -101,8 +101,8 @@ describe('casting (Arc Bolt)', () => {
       for (const level of [1, 5, 20, 40]) {
         const caster: UnitDef = { ...DUMMY_UNIT, id: `unit.caster-${ability.id}`, abilities: { Q: ability.id } };
         const t = createTestWorld({ units: [caster, POST], combat: false });
-        while (t.sim.progress.teamLevel() < level) t.sim.progress.grantTeamXp(t.sim.progress.xpToLevelUp());
-        t.sim.spawnUnit(caster.id, { at: { x: 0, y: 0 }, zone: 'arena', team: 'heroes', owner: P });
+        while (t.sim.progress.teamLevel('team1') < level) t.sim.progress.grantTeamXp('team1', t.sim.progress.xpToLevelUp('team1'));
+        t.sim.spawnUnit(caster.id, { at: { x: 0, y: 0 }, zone: 'arena', team: 'team1', owner: P });
         const target = t.sim.spawnUnit(POST.id, { at: { x: 4, y: 0 }, zone: 'arena', team: 'enemies' });
         t.intent(P, { type: 'cast', slot: 'Q', x: 4, y: 0 });
         const events = run(t, 20);

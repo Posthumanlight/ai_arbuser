@@ -7,9 +7,9 @@ const lookup = (defs: readonly ItemDef[]) => (id: string) => defs.find((d) => d.
 const item = lookup(ITEM_DEFS);
 const empty = (): (string | null)[] => [null, null, null, null, null, null];
 const CRYSTAL = 'item.vital-crystal';
-const PRISM = 'item.mana-prism';
+const HAMMER = 'item.runed-warhammer';
 const CODEX = item('item.cinder-codex');
-const WARHAMMER = item('item.runed-warhammer');
+const WARHAMMER = item(HAMMER);
 
 describe('resolvePurchase', () => {
   it('a component into an empty inventory costs its price and lands in slot 0', () => {
@@ -18,12 +18,12 @@ describe('resolvePurchase', () => {
 
   it('an advanced item with both components charges the difference and lands in the lowest empty or freed slot', () => {
     const s = empty();
-    s[2] = PRISM;
+    s[2] = HAMMER;
     s[4] = CRYSTAL;
-    expect(resolvePurchase(s, CODEX, item)).toEqual({ ok: true, price: 1100 - 300 - 350, consume: [2, 4], slot: 0 });
-    s[0] = 'item.runed-warhammer';
+    expect(resolvePurchase(s, CODEX, item)).toEqual({ ok: true, price: 1100 - 350 - 350, consume: [2, 4], slot: 0 });
+    s[0] = 'item.quickened-band';
     s[1] = 'item.plated-vest';
-    expect(resolvePurchase(s, CODEX, item)).toEqual({ ok: true, price: 450, consume: [2, 4], slot: 2 });
+    expect(resolvePurchase(s, CODEX, item)).toEqual({ ok: true, price: 400, consume: [2, 4], slot: 2 });
   });
 
   it('one of two components: price 1100 − 350, lowest free or freed slot', () => {
@@ -33,8 +33,8 @@ describe('resolvePurchase', () => {
   });
 
   it('a full inventory whose components sit in slots 1 and 4 still buys, into slot 1', () => {
-    const s = ['item.runed-warhammer', PRISM, 'item.plated-vest', 'item.quickened-band', CRYSTAL, 'item.swiftstep-greaves'];
-    expect(resolvePurchase(s, CODEX, item)).toEqual({ ok: true, price: 450, consume: [1, 4], slot: 1 });
+    const s = ['item.plated-vest', HAMMER, 'item.plated-vest', 'item.quickened-band', CRYSTAL, 'item.swiftstep-greaves'];
+    expect(resolvePurchase(s, CODEX, item)).toEqual({ ok: true, price: 400, consume: [1, 4], slot: 1 });
   });
 
   it('a full inventory without components is rejected (slots)', () => {
@@ -46,8 +46,8 @@ describe('resolvePurchase', () => {
     const s = empty();
     s[1] = CRYSTAL;
     s[3] = CRYSTAL;
-    s[5] = PRISM;
-    expect(resolvePurchase(s, CODEX, item)).toEqual({ ok: true, price: 450, consume: [1, 5], slot: 0 });
+    s[5] = HAMMER;
+    expect(resolvePurchase(s, CODEX, item)).toEqual({ ok: true, price: 400, consume: [1, 5], slot: 0 });
   });
 
   it("nested recipes consume a missing component's own components", () => {

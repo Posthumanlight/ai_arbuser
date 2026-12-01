@@ -7,7 +7,7 @@
 
 | Room | Responsibility |
 |---|---|
-| `MatchRoom` | One match: lobby (Waiting), hero select, then hosting the `Simulation` until the match ends. Max 5 clients. |
+| `MatchRoom` | One match: lobby (Waiting, team slots), hero select, then hosting the `Simulation` until the match ends. Max **12** clients in 4 teams of 3 ([ADR 0013](../adr/0013-four-teams-team-score-race.md)). Lifecycle (M6): `waiting` (lobby) → `playing` (locked; joins refused) and a `sandbox` option for free play (matchmaking filters on it). |
 
 `MatchRoom` phases: `waiting → heroSelect → playing → ended`. During `playing`, the sim's match director owns the game phases ([match-director](systems/match-director.md)). The room itself stays thin (SRP):
 
@@ -21,7 +21,7 @@ class MatchRoom extends Room<MatchState> {
 }
 ```
 
-- **Quick match:** matchmaking `joinOrCreate('match', { mode: 'quick' })`. **Private:** `create` with a short room code, then `joinById`.
+- **Quick match:** matchmaking `joinOrCreate('match', { mode: 'quick' })`. Players fill teams of 3 in join order; a party (joining with a shared party id) stays on one team (*my call*). **Private:** `create` with a short room code, then `joinById`; players pick a team slot.
 - **Room lock:** once `playing` starts, new players can't join (v1). Reconnecting players can.
 - **Rate limits:** `maxMessagesPerSecond = 30` per client; it also counts input frames, and the client sends at most one per tick (20/s). Messages over 1 KB are rejected.
 
@@ -91,7 +91,21 @@ export const AbilitySet = defineComponent<AbilitySetData>('abilities', {
 | `str` | String id | Def ids, visual ids |
 | custom codec | Registered encoder/decoder pair | Ability slots, status lists |
 
-`to`: `'all'` (default), `'owner'` (fields only the owning player needs, e.g. an owner-only resource or exact gold of others if hidden; movement acks come from the Colyseus input channel, there is no intent `seq`), `'team'`. Everyone in a match is on the same team, so v1 mostly uses `all` and `owner`. Area-of-interest filtering (`nearby`) is **YAGNI** until profiling shows we need it; the arena is small.
+`to`: `'all'` (default), `'owner'` (fields only the owning player needs, e.g. an owner-only resource or exact gold of others if hidden; movement acks come from the Colyseus input channel, there is no intent `seq`), `'team'` (fields only the owner's teammates need).
+
+**Interest management by zone (required, ADR 0013):** with 12 players and 4 arenas, each client's `StateView` holds its team's arena zone, the PvP arena during a PvP phase, and the team entities (levels, scores, wave progress for the standings). Units in other teams' arenas are not sent. Moving a hero between zones (to the PvP arena and back) moves it between views. **As built (M6):**
+- The entities map is `t.map(NetEntity).view()` (rooms only), and `ViewManager` diffs each client's `StateView` after every sync.
+- What a client sees:
+  - zone-less entities (match state, team entities): always
+  - zoned entities: in the client's hero's zone or its team's arena
+  - a sandbox room: everything
+  - no hero yet (lobby): only the zone-less ones
+
+Lobby messages (client → server, hand-parsed):
+- `lobby:pick { slot }`: slot 0..11, team = floor(slot / 3)
+- `lobby:start {}`: host only
+
+Server → all: `lobby:state { slots, host, phase }` on every change; slots hold session ids, '' = free. The match also starts by itself when all 12 slots are taken. Dev: `debug:skipPhase`.
 
 ### Synced components (M3–M5)
 `position`, `facing`, `collider`, `zone`, `owner`, `unitKind`, `visual`, `team`, plus `unitStats` (`maxHp` u32, `maxMana` u32, `moveSpeed` f32), `health` (`hp` u32), `mana` (`mp` u32) and `teamProgress` (`xp`, `level`, `xpToNext` u32, on the match singleton only). M4 adds `unitStats.attackRange` (f32), `dead` (`respawnAt` u32), `abilityCooldowns` (`qId`, `qReadyAt`, `qStartedAt`) and `projectileView` (`radius` f32, projectiles only). M5 adds `wallet` (`gold` u32, heroes) and `inventory` (`s0`..`s5` strings, '' = empty; the registry checks `ECONOMY.inventorySlots` fits). Statuses are not synced yet. The list lives in `sim/components/synced.ts`. Clients treat an entity as a unit only when it has a `unitKind` (projectiles and the match singleton have none).
@@ -102,12 +116,12 @@ export const AbilitySet = defineComponent<AbilitySetData>('abilities', {
 3. **Visibility:** apply `StateView` rules per client for `owner` fields.
 
 ### Bandwidth budget (*draft*)
-- At most 300 synced entities. Typical change per tick: positions of moving units, plus HP.
+- At most 300 synced entities per client view (one arena plus the PvP arena; the room holds up to about 4×). Typical change per tick: positions of moving units, plus HP.
 - Target ≤ 8 KB/s downstream per client on average, ≤ 20 KB/s peak during big waves.
 - Never sync derived or cosmetic data: no animation state, no computed stats except those shown in the UI (`maxHp`, `moveSpeed` for prediction, `attackRange` for indicators).
 
 ## Cosmetic events (server → client messages)
-Each tick, `EventRelay` keeps only client-relevant `SimEvent`s (casts, attacks, damage, heals, deaths, status changes, phase changes, duel and match events) and sends **one batched message** `ev` with `{ tick, events }`.
+Each tick, `EventRelay` keeps only client-relevant `SimEvent`s (casts, attacks, damage, heals, deaths, status changes, phase changes, team wave results, team-fight and match events) and sends **one batched message** `ev` with `{ tick, events }`.
 - Events are fire-and-forget. A client that misses them (reconnect) loses only VFX, never state.
 - Anything a late joiner must see (an ongoing cast bar, a status icon, the match phase) must also exist in **synced state**.
 

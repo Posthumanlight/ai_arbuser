@@ -21,10 +21,10 @@ export const CINDER_CODEX: ItemDef = {
   name: 'Cinder Codex',
   tier: 'advanced',
   cost: 1100,
-  components: ['item.mana-prism', 'item.vital-crystal'],
+  components: ['item.vital-crystal', 'item.runed-warhammer'],
   modifiers: [
-    { stat: 'maxMana', op: 'flat', value: 250 },
     { stat: 'maxHp', op: 'flat', value: 150 },
+    { stat: 'attackDamage', op: 'flat', value: 12 },
     { stat: 'abilityHaste', op: 'flat', value: 15 },
   ],
   passive: 'item.cinder-codex',
