@@ -5,7 +5,7 @@ import { statIndex, type StatKey } from '../stats/stats';
 import type { TargetQuery } from '../targeting/selectTargets';
 import type { TargetSelector } from '../targeting/types';
 import type { EffectContext } from './context';
-import type { DamageEffect, EffectDef, SpawnProjectileEffect } from './types';
+import type { ApplyStatusEffect, DamageEffect, EffectDef, SpawnProjectileEffect } from './types';
 
 /** What effect handlers may do (ISP): they never touch the World directly. */
 export interface EffectApi {
@@ -14,12 +14,14 @@ export interface EffectApi {
   /** Units chosen by a selector, written into `out`; returns the count. */
   select(ctx: EffectContext, selector: TargetSelector, out: EntityId[]): number;
   spawnProjectile(ctx: EffectContext, def: SpawnProjectileEffect): void;
+  /** Puts `def.status` on `ctx.target` or `ctx.source` (per `def.to`). */
+  applyStatus(ctx: EffectContext, def: ApplyStatusEffect): void;
   enqueue(def: EffectDef, ctx: EffectContext): void;
 }
 
-/** A Scalar evaluated with the context's level and source-stat snapshot. */
-export function scalarIn(ctx: EffectContext, s: Scalar): number {
-  return evaluateScalar(s, ctx.level, (k: StatKey) => ctx.sourceStats[statIndex(k)]!);
+/** A Scalar evaluated with the context's level and source-stat snapshot (and the target's live stats for `targetRatios`). */
+export function scalarIn(ctx: EffectContext, s: Scalar, targetStat?: (k: StatKey) => number): number {
+  return evaluateScalar(s, ctx.level, (k: StatKey) => ctx.sourceStats[statIndex(k)]!, targetStat);
 }
 
 /** The context's aim direction, or (1, 0) when none (callers that need a facing pass `dir`). */
@@ -58,6 +60,9 @@ export const EFFECT_HANDLERS: { readonly [K in EffectDef['type']]: Handler<K> } 
   },
   spawnProjectile(def, ctx, api) {
     api.spawnProjectile(ctx, def);
+  },
+  applyStatus(def, ctx, api) {
+    api.applyStatus(ctx, def);
   },
   select(def, ctx, api) {
     const n = api.select(ctx, def.selector, selected);

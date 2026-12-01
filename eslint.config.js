@@ -46,7 +46,7 @@ export default tseslint.config(
     ),
   },
   {
-    files: ['apps/client/**/*.ts'],
+    files: ['apps/client/**/*.ts', 'apps/client/**/*.tsx'],
     rules: restrict(
       ['colyseus', '@colyseus/core', '@arena/server'].map((name) => ({ name, message: 'Client must not import server code.' })),
       [],

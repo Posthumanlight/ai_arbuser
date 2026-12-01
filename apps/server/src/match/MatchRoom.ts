@@ -3,7 +3,12 @@ import {
   ARENA_MAP,
   DUMMY_UNIT,
   DEBUG_MSG,
+  ECONOMY,
   GAME_MSG,
+  HERO_TRACE_LIMIT,
+  MAX_COMMANDS_PER_TICK,
+  Owner,
+  SERVER_MSG,
   MOVE_INPUT_MAX_BACKLOG,
   TICK_RATE,
   sanitizeMoveInput,
@@ -11,6 +16,7 @@ import {
   type MoveInputLike,
   type PlayerId,
   type QueuedIntent,
+  type SimEvent,
   type Simulation,
 } from '@arena/shared';
 import type { MatchStateLike } from '../sync/buildNetSchemas';
@@ -19,6 +25,7 @@ import { MovementTimer } from './movementTimer';
 import { createMatch } from './createMatch';
 import { buildVizData, clearChasers, isDebugEnabled, parseSpawnCount, spawnChasers, spawnPosts } from './debug';
 import { parseCast } from './castMessage';
+import { parseBuy, parseSell } from './shopMessage';
 import { addDebugModifier, buildHeroStats, clearDebugModifiers, grantDebugLevel, hurtHero, parseModPreset } from './debugStats';
 import { InputAdapter } from './inputAdapter';
 import { MoveInput } from './moveInputSchema';
@@ -71,9 +78,25 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
     return this.viz.size;
   }
 
-  /** Casts received since the last tick; they join the next tick's inbox after the movement frames. */
-  private readonly pendingCasts: QueuedIntent[] = [];
-  private castSeq = 0;
+  /** Message commands (casts, shop orders) since the last tick; they join the next tick's inbox after the movement frames, in arrival order. */
+  private readonly pendingCommands: QueuedIntent[] = [];
+  private commandSeq = 0;
+  /** Dev only: each hero's last traced hits for `debug:heroStats`. */
+  private readonly heroTraces = new Map<EntityId, string[]>();
+
+  /** Commands queued per client since the last tick (MAX_COMMANDS_PER_TICK). */
+  private readonly commandsThisTick = new Map<string, number>();
+
+  /** Queues a message command; past MAX_COMMANDS_PER_TICK for this client this tick it is dropped and counted. */
+  private queueCommand(client: Client, intent: QueuedIntent['intent']): void {
+    const n = this.commandsThisTick.get(client.sessionId) ?? 0;
+    if (n >= MAX_COMMANDS_PER_TICK) {
+      this.droppedMessages++;
+      return;
+    }
+    this.commandsThisTick.set(client.sessionId, n + 1);
+    this.pendingCommands.push({ player: client.sessionId as PlayerId, seq: this.commandSeq++, intent });
+  }
 
   // Parsed by hand instead of Colyseus `validate()`, which disconnects the sender on failure.
   override messages = {
@@ -83,7 +106,27 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
         this.droppedMessages++;
         return;
       }
-      this.pendingCasts.push({ player: client.sessionId as PlayerId, seq: this.castSeq++, intent: { type: 'cast', ...cast } });
+      this.queueCommand(client, { type: 'cast', ...cast });
+    },
+    [GAME_MSG.buy]: (client: Client, raw: unknown) => {
+      const buy = parseBuy(raw);
+      if (buy === null) {
+        this.droppedMessages++;
+        return;
+      }
+      this.queueCommand(client, { type: 'buyItem', itemId: buy.itemId });
+    },
+    [GAME_MSG.sell]: (client: Client, raw: unknown) => {
+      const sell = parseSell(raw);
+      if (sell === null) {
+        this.droppedMessages++;
+        return;
+      }
+      this.queueCommand(client, { type: 'sellItem', slot: sell.slot });
+    },
+    [DEBUG_MSG.gold]: (client: Client) => {
+      const hero = this.units.get(client.sessionId);
+      if (this.debug && hero !== undefined) this.sim.services.rewards.grantGold(hero, ECONOMY.debugGold, 'debug');
     },
     [DEBUG_MSG.spawnChasers]: (_client: Client, raw: unknown) => {
       if (!this.debug) return;
@@ -155,10 +198,14 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
 
   override onLeave(client: Client): void {
     const e = this.units.get(client.sessionId);
-    if (e !== undefined) this.sim.despawn(e);
+    if (e !== undefined) {
+      this.sim.despawn(e);
+      this.heroTraces.delete(e);
+    }
     this.units.delete(client.sessionId);
     this.moveAdapters.delete(client.sessionId);
     this.viz.delete(client.sessionId);
+    this.commandsThisTick.delete(client.sessionId);
     this.adapter.apply(this.sim.tick);
   }
 
@@ -169,15 +216,18 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
 
   private tick(): void {
     const inbox = this.collectMoveInputs();
-    if (this.pendingCasts.length > 0) {
-      inbox.push(...this.pendingCasts);
-      this.pendingCasts.length = 0;
+    if (this.pendingCommands.length > 0) {
+      inbox.push(...this.pendingCommands);
+      this.pendingCommands.length = 0;
     }
+    this.commandsThisTick.clear();
     const t0 = this.debug ? performance.now() : 0;
     const res = this.sim.step(inbox);
     if (this.debug) this.stepMsEma += (performance.now() - t0 - this.stepMsEma) * EMA_ALPHA;
     this.adapter.apply(res.tick);
     this.broadcastPatch();
+    this.reportShopRejections(res.events);
+    if (this.debug) this.recordTraces(res.events);
     if (this.debug && res.tick % STATS_INTERVAL_TICKS === 0) {
       this.broadcast(DEBUG_MSG.stats, { movementMs: this.movementTimer.movementMs, stepMs: this.stepMsEma });
       this.sendHeroStats();
@@ -215,7 +265,36 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
   private sendHeroStats(): void {
     for (const client of this.clients) {
       const hero = this.units.get(client.sessionId);
-      if (hero !== undefined) client.send(DEBUG_MSG.heroStats, buildHeroStats(this.sim, hero));
+      if (hero !== undefined) client.send(DEBUG_MSG.heroStats, buildHeroStats(this.sim, hero, this.heroTraces.get(hero)));
+    }
+  }
+
+  /** Tells a player their own buy/sell was refused (toast): at most one reply per player per tick (the first reason). */
+  private reportShopRejections(events: readonly SimEvent[]): void {
+    let replied: Set<EntityId> | null = null;
+    for (const ev of events) {
+      if (ev.type !== 'shopRejected') continue;
+      replied ??= new Set();
+      if (replied.has(ev.unit)) continue;
+      replied.add(ev.unit);
+      const sessionId = this.sim.world.get(ev.unit, Owner)?.player;
+      const client = sessionId === undefined ? undefined : this.clients.getById(sessionId);
+      client?.send(SERVER_MSG.shopRejected, { reason: ev.reason });
+    }
+  }
+
+  /** Dev only: keeps each player hero's last HERO_TRACE_LIMIT hits with their effect chains. */
+  private recordTraces(events: readonly SimEvent[]): void {
+    for (const ev of events) {
+      if (ev.type !== 'damageDealt') continue;
+      let list = this.heroTraces.get(ev.source);
+      if (!list) {
+        if (![...this.units.values()].includes(ev.source)) continue;
+        list = [];
+        this.heroTraces.set(ev.source, list);
+      }
+      list.push(`${ev.trace} → #${ev.target} ${ev.amount.toFixed(1)}`);
+      if (list.length > HERO_TRACE_LIMIT) list.shift();
     }
   }
 

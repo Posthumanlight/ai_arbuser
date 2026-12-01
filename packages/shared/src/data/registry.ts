@@ -6,6 +6,13 @@ import type { ArenaMapDef } from './maps/types';
 import type { UnitDef } from './units/types';
 import { STAT_KEYS, type StatKey } from '../sim/stats/stats';
 import { ABILITY_DEFS } from './abilities';
+import { ECONOMY } from './economy';
+import { ITEM_DEFS } from './items';
+import type { ItemDef } from './items/types';
+import { STATUS_DEFS } from './statuses';
+import type { StatusDef } from './statuses/types';
+import { TRIGGER_TYPES } from '../sim/triggers/types';
+import { INVENTORY_SYNC_FIELDS } from '../sim/items/inventory';
 import { isDecreasing, type Scalar } from './scalar';
 import { STAT_CLAMPS } from './stats';
 
@@ -29,15 +36,31 @@ function validateStats(u: UnitDef, errors: string[]): void {
   }
 }
 
-/** A Scalar uses known stats and finite numbers, and a decreasing one sets `min` (levels are uncapped). */
-function validateScalar(where: string, s: Scalar, errors: string[]): void {
-  for (const v of [s.base, s.perLevel, s.min, s.max]) if (v !== undefined && !Number.isFinite(v)) errors.push(`${where}: scalar value is not finite`);
-  if (s.ratios) {
-    for (const [k, v] of Object.entries(s.ratios)) {
-      if (!KNOWN_STATS.has(k)) errors.push(`${where}: unknown stat '${k}' in scalar ratios`);
-      else if (!Number.isFinite(v)) errors.push(`${where}: scalar ratio ${k} is not finite`);
-    }
+const TRIGGERS: ReadonlySet<string> = new Set(TRIGGER_TYPES);
+
+/** Shared state of one validation pass: collected errors and the known status ids (for applyStatus). */
+interface Check {
+  readonly errors: string[];
+  readonly statusIds: ReadonlySet<string>;
+}
+
+function validateRatios(where: string, field: string, r: Partial<Record<string, number>> | undefined, errors: string[]): void {
+  if (!r) return;
+  for (const [k, v] of Object.entries(r)) {
+    if (!KNOWN_STATS.has(k)) errors.push(`${where}: unknown stat '${k}' in scalar ${field}`);
+    else if (!Number.isFinite(v)) errors.push(`${where}: scalar ${field} ${k} is not finite`);
   }
+}
+
+/**
+ * A Scalar uses known stats and finite numbers, and a decreasing one sets `min` (levels are uncapped).
+ * `targetRatios` need a target, so only damage amounts may use them (`allowTarget`).
+ */
+function validateScalar(where: string, s: Scalar, errors: string[], allowTarget = false): void {
+  for (const v of [s.base, s.perLevel, s.min, s.max]) if (v !== undefined && !Number.isFinite(v)) errors.push(`${where}: scalar value is not finite`);
+  validateRatios(where, 'ratios', s.ratios, errors);
+  validateRatios(where, 'targetRatios', s.targetRatios, errors);
+  if (s.targetRatios && !allowTarget) errors.push(`${where}: targetRatios are only allowed in damage amounts`);
   if (isDecreasing(s) && s.min === undefined) errors.push(`${where}: a decreasing scalar needs a min`);
 }
 
@@ -47,33 +70,116 @@ function validateSelector(where: string, s: TargetSelector, errors: string[]): v
   else if (s.kind === 'line') validateScalar(`${where}.length`, s.length, errors);
 }
 
-function validateEffects(where: string, effects: readonly EffectDef[], errors: string[]): void {
+/** One recursive walk for every effect tree: abilities, status pulses and trigger effects (DRY). */
+function validateEffects(where: string, effects: readonly EffectDef[], c: Check): void {
+  const errors = c.errors;
   effects.forEach((e, i) => {
     const at = `${where}.effects[${i}]`;
     switch (e.type) {
       case 'damage':
-        validateScalar(`${at}.amount`, e.amount, errors);
+        validateScalar(`${at}.amount`, e.amount, errors, true);
         break;
       case 'spawnProjectile':
         if (!(e.speed > 0 && e.radius > 0)) errors.push(`${at}: projectile speed and radius must be positive`);
         validateScalar(`${at}.range`, e.range, errors);
-        validateEffects(`${at}.onHit`, e.onHit, errors);
+        validateEffects(`${at}.onHit`, e.onHit, c);
         break;
       case 'select':
         validateSelector(`${at}.selector`, e.selector, errors);
-        validateEffects(at, e.effects, errors);
+        validateEffects(at, e.effects, c);
         break;
+      case 'applyStatus':
+        if (!c.statusIds.has(e.status)) errors.push(`${at}: unknown status '${e.status}'`);
+        break;
+      default: {
+        const never: never = e;
+        errors.push(`${at}: unknown effect type ${String((never as { type?: unknown }).type)}`);
+      }
     }
   });
 }
 
-function validateAbility(a: AbilityDef, errors: string[]): void {
+function validateAbility(a: AbilityDef, c: Check): void {
+  const errors = c.errors;
   validateScalar(`${a.id}.range`, a.range, errors);
   validateScalar(`${a.id}.cooldown`, a.cooldown, errors);
   if (a.cost) validateScalar(`${a.id}.cost`, a.cost, errors);
   if (a.castTime !== undefined && !(a.castTime >= 0)) errors.push(`${a.id}: castTime must be ≥ 0`);
   if (a.targeting.kind === 'unit') errors.push(`${a.id}: unit targeting is not supported yet (M4: none, direction, point)`);
-  validateEffects(a.id, a.effects, errors);
+  validateEffects(a.id, a.effects, c);
+}
+
+function validateModifiers(where: string, mods: StatusDef['modifiers'], errors: string[]): void {
+  for (const m of mods ?? []) {
+    if (!KNOWN_STATS.has(m.stat)) errors.push(`${where}: unknown stat '${m.stat}' in modifiers`);
+    else if (!Number.isFinite(m.value)) errors.push(`${where}: modifier ${m.stat} is not finite`);
+  }
+}
+
+function validateStatus(s: StatusDef, c: Check): void {
+  const errors = c.errors;
+  if (!s.name) errors.push(`${s.id}: status needs a name`);
+  if (!s.permanent && !(s.duration !== undefined && Number.isFinite(s.duration) && s.duration > 0)) errors.push(`${s.id}: a timed status needs a positive duration`);
+  validateModifiers(s.id, s.modifiers, errors);
+  if (s.periodic) {
+    if (!(Number.isFinite(s.periodic.interval) && s.periodic.interval > 0)) errors.push(`${s.id}: periodic interval must be > 0`);
+    validateEffects(`${s.id}.periodic`, s.periodic.effects, c);
+  }
+  (s.triggers ?? []).forEach((t, i) => {
+    const at = `${s.id}.triggers[${i}]`;
+    if (!TRIGGERS.has(t.on)) errors.push(`${at}: unknown trigger type '${String(t.on)}'`);
+    if (t.chance !== undefined && !(t.chance > 0 && t.chance <= 1)) errors.push(`${at}: chance must be in (0, 1]`);
+    if (t.internalCooldown !== undefined && !(t.internalCooldown >= 0)) errors.push(`${at}: internalCooldown must be ≥ 0`);
+    validateEffects(at, t.effects, c);
+  });
+}
+
+/** Items: known components (at most ECONOMY.maxComponents), cost covers them, known stats, permanent passive, no recipe cycle. */
+function validateItems(items: readonly ItemDef[], statuses: ReadonlyMap<string, StatusDef>, errors: string[]): Map<string, ItemDef> {
+  const byId = new Map<string, ItemDef>();
+  for (const it of items) {
+    if (byId.has(it.id)) errors.push(`${it.id}: duplicate item id`);
+    byId.set(it.id, it);
+  }
+  for (const it of items) {
+    if (!it.name) errors.push(`${it.id}: item needs a name`);
+    if (!(Number.isInteger(it.cost) && it.cost > 0)) errors.push(`${it.id}: cost must be a positive integer`);
+    validateModifiers(it.id, it.modifiers, errors);
+    const comps = it.components ?? [];
+    if (it.tier === 'advanced' && comps.length === 0) errors.push(`${it.id}: an advanced item needs components`);
+    if (it.tier === 'component' && comps.length > 0) errors.push(`${it.id}: a component cannot have components`);
+    if (comps.length > ECONOMY.maxComponents) errors.push(`${it.id}: at most ${ECONOMY.maxComponents} components`);
+    let total = 0;
+    let known = true;
+    for (const cid of comps) {
+      const cdef = byId.get(cid);
+      if (!cdef) {
+        errors.push(`${it.id}: unknown component '${cid}'`);
+        known = false;
+      } else total += cdef.cost;
+    }
+    if (known && comps.length > 0 && it.cost < total) errors.push(`${it.id}: cost ${it.cost} is below its components' total ${total}`);
+    if (it.passive !== undefined) {
+      const p = statuses.get(it.passive);
+      if (!p) errors.push(`${it.id}: unknown passive status '${it.passive}'`);
+      else if (!p.permanent) errors.push(`${it.id}: passive '${it.passive}' must be permanent`);
+    }
+  }
+  // Recipe cycles (DFS over component edges).
+  const state = new Map<string, 'visiting' | 'done'>();
+  const visit = (id: string, path: readonly string[]): void => {
+    const s = state.get(id);
+    if (s === 'done') return;
+    if (s === 'visiting') {
+      errors.push(`recipe cycle: ${[...path, id].join(' → ')}`);
+      return;
+    }
+    state.set(id, 'visiting');
+    for (const cid of byId.get(id)?.components ?? []) if (byId.has(cid)) visit(cid, [...path, id]);
+    state.set(id, 'done');
+  };
+  for (const it of items) visit(it.id, []);
+  return byId;
 }
 
 export interface DataRegistry {
@@ -81,17 +187,40 @@ export interface DataRegistry {
   units(): readonly UnitDef[];
   ability(id: string): AbilityDef;
   abilities(): readonly AbilityDef[];
+  item(id: string): ItemDef;
+  /** The item, or undefined for an unknown id (client input). */
+  findItem(id: string): ItemDef | undefined;
+  items(): readonly ItemDef[];
+  status(id: string): StatusDef;
+  statuses(): readonly StatusDef[];
   map(): ArenaMapDef;
 }
 
 /** Validates all content once at load; throws one error listing every problem. */
-export function buildRegistry(raw: { units: readonly UnitDef[]; map: ArenaMapDef; abilities?: readonly AbilityDef[] }): DataRegistry {
+export function buildRegistry(raw: {
+  units: readonly UnitDef[];
+  map: ArenaMapDef;
+  abilities?: readonly AbilityDef[];
+  items?: readonly ItemDef[];
+  statuses?: readonly StatusDef[];
+}): DataRegistry {
   const errors: string[] = [];
   const abilities = raw.abilities ?? ABILITY_DEFS;
+  const items = raw.items ?? ITEM_DEFS;
+  const statuses = raw.statuses ?? STATUS_DEFS;
+  const statusById = new Map<string, StatusDef>();
+  for (const s of statuses) {
+    if (statusById.has(s.id)) errors.push(`${s.id}: duplicate status id`);
+    statusById.set(s.id, s);
+  }
+  const check: Check = { errors, statusIds: new Set(statusById.keys()) };
+  for (const s of statuses) validateStatus(s, check);
+  const itemById = validateItems(items, statusById, errors);
+  if (ECONOMY.inventorySlots > INVENTORY_SYNC_FIELDS) errors.push(`economy: inventorySlots ${ECONOMY.inventorySlots} exceeds the ${INVENTORY_SYNC_FIELDS} synced Inventory fields`);
   const abilityById = new Map<string, AbilityDef>();
   for (const a of abilities) {
     if (abilityById.has(a.id)) errors.push(`${a.id}: duplicate ability id`);
-    validateAbility(a, errors);
+    validateAbility(a, check);
     abilityById.set(a.id, a);
   }
   const byId = new Map<string, UnitDef>();
@@ -107,6 +236,7 @@ export function buildRegistry(raw: { units: readonly UnitDef[]; map: ArenaMapDef
       if (id !== undefined && !abilityById.has(id)) errors.push(`${u.id}: unknown ability '${id}' in slot ${slot}`);
     }
     if (u.bounty && !(u.bounty.xp >= 0)) errors.push(`${u.id}: bounty xp must be ≥ 0`);
+    if (u.bounty?.gold !== undefined && !(Number.isInteger(u.bounty.gold) && u.bounty.gold >= 0)) errors.push(`${u.id}: bounty gold must be a non-negative integer`);
     byId.set(u.id, u);
   }
   const grid = new NavGrid(raw.map);
@@ -131,6 +261,19 @@ export function buildRegistry(raw: { units: readonly UnitDef[]; map: ArenaMapDef
       return a;
     },
     abilities: () => abilities,
+    item(id) {
+      const it = itemById.get(id);
+      if (!it) throw new Error(`Unknown item '${id}'`);
+      return it;
+    },
+    findItem: (id) => itemById.get(id),
+    items: () => items,
+    status(id) {
+      const s = statusById.get(id);
+      if (!s) throw new Error(`Unknown status '${id}'`);
+      return s;
+    },
+    statuses: () => statuses,
     map: () => raw.map,
   };
 }

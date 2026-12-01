@@ -3,6 +3,7 @@ import { Health, Mana, Modifiers, Motion, Position, Stats } from './components/c
 import { statIndex } from './stats/stats';
 import { AttackState } from './combat/autoAttack';
 import { Projectile } from './combat/projectile';
+import { Statuses } from './status/statuses';
 
 const MOVE_SPEED = statIndex('moveSpeed');
 
@@ -32,6 +33,8 @@ export function hashWorld(world: World, tick: number): string {
     if (a) feed(`:a${a.phase}${a.target ?? '-'}${a.phaseEndsAt.toFixed(3)}`);
     const mp = world.get(e, Mana);
     if (mp) feed(`:p${mp.mp.toFixed(3)}`);
+    const st = world.get(e, Statuses);
+    if (st) for (const s of st.list) feed(`:st${s.statusId}@${s.expiresAt ?? 'p'}/${s.nextPulseAt ?? '-'}`);
   }
   return h.toString(16).padStart(8, '0');
 }

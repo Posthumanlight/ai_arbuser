@@ -63,6 +63,17 @@ import { ProgressService } from './progression/progressService';
 import { TeamProgress } from './progression/teamProgress';
 import { xpToNext } from '../data/progression';
 import { createStatsData } from './stats/stats';
+import { StatusService } from './status/statusService';
+import { createStatusTickSystem } from './status/statusTickSystem';
+import { Statuses } from './status/statuses';
+import { TriggerIndex } from './triggers/triggerIndex';
+import { RewardService } from './economy/rewardService';
+import { Wallet } from './economy/wallet';
+import { emptyInventory, Inventory } from './items/inventory';
+import { ItemService } from './items/itemService';
+import { alwaysOpenShop, type ShopRules } from './items/shopRules';
+import { createShopSystem, ShopRequests } from './items/shopSystem';
+import type { Rng } from './rng';
 
 export interface SpawnOptions {
   readonly at: Vec2;
@@ -96,6 +107,8 @@ export interface SimulationOptions {
   readonly data: DataRegistry;
   /** Additional systems (tests, later milestones). Run after built-ins within their phase. */
   readonly extraSystems?: readonly System[];
+  /** Shop availability and refunds; default: always open (M5 demo rule). */
+  readonly shopRules?: ShopRules;
 }
 
 /** Built-in systems in registration order (order within a phase matters). */
@@ -111,9 +124,11 @@ function defaultSystems(): System[] {
     createSteeringSystem(),
     createIntegrateSystem(), // MOBA-style resolution: slide or stay, never push (ADR 0009)
     createSpatialIndexSystem(), // settled positions for later phases
+    createShopSystem(), // phase casting: buy/sell orders (recipes, gold, item modifiers and passives)
     createCastSystem(), // phase casting: validate, pay, cooldown, enqueue ability effects
     createAutoAttackSystem(), // phase combat: swings enqueue melee damage
     createProjectileSystem(), // phase combat: skillshots sweep for their first hit
+    createStatusTickSystem(), // phase status: periodic pulses enqueue, then expiry
     createEffectResolveSystem(), // phase effects: drains the effect queue (damage, selections)
     createStatRecomputeSystem(), // phase stats: dirty units only
     createRegenSystem(), // phase stats, after recompute: never above the new max
@@ -137,6 +152,11 @@ export function createSimulation(o: SimulationOptions): Simulation {
   const spatial = new SpatialHash();
   const zones = new Map<ZoneId, ZoneShape>(map.zones.map((z) => [z.id, z.shape]));
   const progress = new ProgressService(world, events, statService, matchEntity);
+  const effects = new EffectQueue();
+  // Read at fire time (after `ctx` below exists): procs use the sim tick and seeded rng.
+  const triggers = new TriggerIndex(world, statService, teamLevel, effects, { tick: () => ctx.tick, rng: (): Rng => ctx.rng });
+  const statuses = new StatusService(world, o.data, statService, events);
+  statuses.setHooks(triggers);
   const services: SimServices = {
     nav,
     spatial,
@@ -147,10 +167,16 @@ export function createSimulation(o: SimulationOptions): Simulation {
     zones,
     obstacles: map.obstacles,
     stats: statService,
-    effects: new EffectQueue(),
-    damage: new DamageService(world, statService, events),
+    effects,
+    damage: new DamageService(world, statService, events, triggers),
     targets: createWorldTargetEnv(world, { spatial, obstacles: map.obstacles, zones }),
     progress,
+    rewards: new RewardService(world, o.data, progress, events),
+    statuses,
+    triggers,
+    items: new ItemService(world, o.data, statService, statuses, teamLevel),
+    shopRules: o.shopRules ?? alwaysOpenShop,
+    shopRequests: new ShopRequests(),
   };
 
   const moveEnv = createWorldEnv(world, services);
@@ -202,9 +228,14 @@ export function createSimulation(o: SimulationOptions): Simulation {
       world.add(e, PathState, { points: [], index: 0, pending: false, requestedAt: 0, lastReplanTick: Number.NEGATIVE_INFINITY, planX: at.x, planY: at.y });
       world.add(e, Stats, createStatsData(def.stats));
       world.add(e, Modifiers, { list: [] });
+      world.add(e, Statuses, { list: [] });
       world.add(e, UnitStats, { maxHp: 0, maxMana: 0, moveSpeed: 0, attackRange: 0 });
       if (def.brain) world.add(e, Brain, { kind: def.brain.kind, target: null, targetSince: 0, nextThinkAt: nextThinkTick(ctx.tick, e, def.brain.thinkInterval) });
       if (s.owner !== undefined) world.add(e, Owner, { player: s.owner });
+      if (def.kind === 'hero') {
+        world.add(e, Wallet, { gold: 0 });
+        world.add(e, Inventory, emptyInventory());
+      }
       if (def.abilities) {
         const slots: Record<string, { abilityId: string; readyAt: number; startedAt: number }> = {};
         for (const [slot, id] of Object.entries(def.abilities)) if (id !== undefined) slots[slot] = { abilityId: id, readyAt: 0, startedAt: 0 };

@@ -42,9 +42,15 @@
 - Safe-area insets are respected. Portrait shows a "rotate your device" prompt.
 - Cooldowns are shown as a radial sweep plus seconds. Out-of-mana is greyed out with a blue tint.
 
+**Shop and inventory (M5, Preact HUD):**
+- A **Shop** button with the gold count sits right above the Q button (touch); **B** toggles the shop and **Esc** closes it (desktop). Opening the shop never moves the hero, and the game keeps running behind it.
+- The shop is a centred panel: category tabs (All, Attack, Magic, Defense, Utility) and item cards with the effective price (a recipe shows the list price struck through and the price after owned components), the stat lines and the passive text, all generated from data. A card that can't be bought says why ("Not enough gold", "Inventory full").
+- The **inventory bar** (6 slots, bottom centre) shows a two-letter badge per item until icons exist. Tap a slot to select it; a **Sell (+refund)** button appears above the bar.
+- A refused order shows a short toast. Dev builds: key **O** (or the S drawer) grants 500 gold.
+
 ## Feedback
 - Damage numbers: pooled, short, and colour-coded by type (physical, magic, true, heal). Crits are bigger.
-- Hit flash on the model, plus a flinch preset ([rendering-animation.md](../architecture/systems/rendering-animation.md)).
+- Hit flash on the model, plus an additive flinch on the hit clip ([rendering-animation.md](../architecture/systems/rendering-animation.md)).
 - Telegraphs: ground decals that fill up over the cast time. Red for enemy, team colour for allies.
 - Audio: punchy fantasy/sci-fi sounds (impacts, arcane hums, energy zaps). Audio is unlocked on the first touch.
 - Team level-up: a short banner plus a glow on every hero. No action needed (abilities scale automatically).

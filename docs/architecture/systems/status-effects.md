@@ -3,6 +3,15 @@
 > **Phase:** `status` (`StatusTickSystem`); applied in `effects` via `EffectApi.applyStatus` · **Location:** `shared/src/sim/status/`
 > **Rules:** [design/progression.md](../../design/progression.md#buffs-and-debuffs-statuses)
 
+> **Status (M5):** built: `Statuses`, `StatusService` (policies `refresh` / `independent` / `ignore`, `perSource`, flat `modifiers` with source `status:<instanceId>:<statusId>`, lifecycle hooks used by the trigger index, events `statusApplied` (with the trace, `refreshed`) / `statusRemoved` (`expired` | `removed` | `death` | `despawn`)), `StatusTickSystem` (pulse before expiry in the same tick, first pulse at +interval) and the `applyStatus` effect.
+> - `applyStatus` names its recipient explicitly: `to: 'target'` (default) or `'source'`.
+> - A refresh resets the expiry and keeps the pulse rhythm; the instance takes the newest applying context.
+> - Pulses run with the applier as source (its stats snapshotted at application) and start a new chain at depth 0 whose trace ends in `status:<statusId>`.
+> - Timed statuses never land on a unit killed earlier in the same phase (`isAliveNow`: `Dying` is deferred until the phase flushes); permanent ones (item passives) may be applied to a dead hero.
+> - Hero death removes timed statuses; permanent ones stay. Despawning a unit (`despawnUnit`) removes all of them, releasing modifiers and trigger subscriptions.
+>
+> Not synced yet (no icons). *Planned:* `stack`/`onMaxStacks`, CC tags and `CcFlags`, dispel, Scalar modifiers, `onApply`/`onExpire`/`onRemove`.
+
 ## Purpose
 One mechanism for everything that lasts over time on a unit:
 - buffs, debuffs and crowd control
@@ -49,7 +58,7 @@ interface StatusDef {
   dispellable?: boolean;                  // default true for debuffs, false for permanent
   hidden?: boolean;                       // not synced (scaling, internal)
   priority?: number;                      // UI ordering
-  visual?: { icon?: IconId; vfx?: VfxId; anim?: AnimPresetId };   // e.g. stun → 'stunReel'
+  visual?: { icon?: IconId; vfx?: VfxId; anim?: ClipName };   // e.g. stun → 'stun'
 }
 ```
 

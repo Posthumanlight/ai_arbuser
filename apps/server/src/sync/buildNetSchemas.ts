@@ -21,6 +21,8 @@ export interface NetEntityLike {
   projectileView?: { radius: number } & Record<string, unknown>;
   health?: { hp: number } & Record<string, unknown>;
   mana?: { mp: number } & Record<string, unknown>;
+  wallet?: { gold: number } & Record<string, unknown>;
+  inventory?: { s0: string; s1: string; s2: string; s3: string; s4: string; s5: string } & Record<string, unknown>;
   /** Only on the match singleton (no position). */
   teamProgress?: { xp: number; level: number; xpToNext: number } & Record<string, unknown>;
 }

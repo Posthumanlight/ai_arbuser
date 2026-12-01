@@ -1,6 +1,6 @@
 # Client architecture
 
-> Location: `apps/client` (app) and `packages/figurines` (visual building blocks). Player-facing rules: [controls-ux.md](../design/controls-ux.md).
+> Location: `apps/client` (app) and `packages/visuals` (skinned models, clip packs, crowd animator, VFX; ADR 0012). Player-facing rules: [controls-ux.md](../design/controls-ux.md).
 
 ## Layers
 
@@ -36,9 +36,9 @@ flowchart TB
 | `Prediction` | Own-hero movement prediction with `SimReconciler` and the shared kernel ([networking](networking.md#prediction-and-reconciliation)). |
 | `UnitInstances` | Renders all units with 4 `InstancedMesh`es and a per-instance ring colour (own blue, ally grey, enemy red). Only mirror entities with a `position` are units (`isUnitEntity`); the match singleton (team progress) is not drawn. |
 | `ResourceBars` | HP and mana bars over every unit: 4 `InstancedMesh`es (hp bg/fill, mana bg/fill), camera-facing, left-anchored fills tinted by own/ally/enemy colour. Fills come from mirrored `health`/`mana` over the synced `unitStats` maxima (`barFill`). Placeholder for the planned `HealthBarSystem`. |
-| View systems | One per concern (*planned*): `FigurineViewSystem` (figurines, replaces the grey-box `UnitInstances` path for heroes/bosses), `HealthBarSystem`, `TelegraphSystem`, `ProjectileViewSystem`, `AreaViewSystem`, `DamageNumberSystem`. They run every frame. |
-| `AnimationController` | Maps entity state and events to animation presets ([rendering-animation](systems/rendering-animation.md)). |
-| HUD | Preact components plus a `@preact/signals` store, fed from the mirror at ≤10 Hz. Never reads the Three.js scene. |
+| View systems | One per concern (*planned*): `UnitViewSystem` (skinned heroes/bosses; replaces the grey-box `UnitInstances` path), `CrowdViewSystem` (instanced creeps on baked animation textures), `HealthBarSystem`, `TelegraphSystem`, `ProjectileViewSystem`, `AreaViewSystem`, `DamageNumberSystem`. They run every frame. |
+| `AnimationController` | Maps entity state and events to clips on an `AnimationMixer`, fits clip timing to sim timing and crossfades ([rendering-animation](systems/rendering-animation.md)). |
+| HUD | Preact components plus a `@preact/signals` store, fed from the mirror at ≤10 Hz. Never reads the Three.js scene. M5: `hud/store.ts` (`hudSnapshot`, `createHudStore`), `mountHud` (shop button + gold, `ShopPanel`, `InventoryBar`, toast; B/Esc), `shopModel` (pure; prices from the shared `resolvePurchase`), `describe` (stat labels). The Q button and respawn banner are still plain DOM. |
 
 ## Interfaces at boundaries (LSP/DIP)
 
@@ -50,19 +50,19 @@ interface InputSource {            // MouseKeyboardInput (right-click); ReplayIn
 }
 // Joystick is the touch source: it reports the stick vector via onStick(cb: (x, y) => void). Aim preview comes with abilities.
 
-interface ViewFactory {            // planned (figurines); registry keyed by visualId
-  create(visualId: VisualId): UnitView;            // procedural or GLB-backed, same interface
+interface ViewFactory {            // planned (visuals); registry keyed by visualId
+  create(visualId: VisualId): UnitView;            // single skinned view or crowd instance slot, same interface
 }
 
-// Planned (figurines): today `UnitInstances` renders units as instanced meshes and has no per-unit view objects.
+// Planned (visuals): today `UnitInstances` renders units as instanced meshes and has no per-unit view objects.
 interface UnitView {
   readonly root: THREE.Object3D;
-  readonly parts: FigurineParts;   // named rigid parts, see rendering-animation.md
+  readonly model: UnitModel;       // skinned mesh + bone sockets, see rendering-animation.md
   dispose(): void;
 }
 ```
 
-`ViewFactory` hides whether a figurine was built procedurally or loaded from a GLB (OCP: new unit = new visual def, no view code).
+`ViewFactory` hides whether a unit is a single `SkinnedMesh` or an instance in a creep crowd (OCP: new unit = new visual def, no view code).
 
 ## Frame loop
 
@@ -70,7 +70,7 @@ interface UnitView {
 requestAnimationFrame:
   now = clock.serverTimeEstimate()
   prediction.advance(now)                // fixed 20 Hz substeps, own hero (SimReconciler)
-  viewSystems.forEach(s => s.update(now, frameDt))   // interpolate others, animate parts
+  viewSystems.forEach(s => s.update(now, frameDt))   // interpolate others, update mixers + crowd
   renderer.render(scene, camera)
   every 100 ms: hudStore.refresh(mirror)
 ```
@@ -87,7 +87,7 @@ requestAnimationFrame:
   | medium | blob | on (heroes only) | 300 | 1.5 |
   | high | blob, or shadow map on desktop | on | 600 | 2.0 |
 
-- **Instancing:** creeps of the same visual share an `InstancedMesh` **per part**. Animation writes per-instance matrices, and every preset works for both instanced and non-instanced figurines (one part-transform API).
+- **Instancing:** creeps of the same visual share one `InstancedMesh`, skinned in the vertex shader from a baked animation texture (per-instance clip/time attributes). Heroes and bosses are individual `SkinnedMesh`es with their own `AnimationMixer`.
 - Shared geometries and materials come from a `MaterialPalette`/`GeometryCache`. Pools are used for damage numbers, projectiles and VFX.
 - `dispose()` is called on every view removal. A dev-only leak check compares `renderer.info.memory` before and after a match.
 - **WebGL context loss:** listen for `webglcontextlost`/`restored` and rebuild GPU resources through the factories, which works because views are reproducible from the mirror.
@@ -95,13 +95,13 @@ requestAnimationFrame:
 - **Audio:** unlock the `AudioContext` on the first pointer event.
 
 ## Asset loading
-- The procedural figurine set ships in the JS bundle. Hero and boss GLBs (meshopt/Draco) are lazy-loaded per match after hero select; the loading screen waits on the 5 picked heroes plus the round-1 creeps.
+- The grey-box placeholders ship in the JS bundle. Clip packs load once per skeleton family. Hero and boss GLBs (meshopt/Draco) are lazy-loaded per match after hero select; the loading screen waits on the 5 picked heroes plus the round-1 creeps (GLB + baked animation texture).
 - Initial download target < 10 MB. Bosses are preloaded during the Prep before their round.
 
 ## Testing the client
 - Unit tests: `StateMirror` mapping, joystick math, `MoveInputSender`, `Prediction`, interpolation, `UnitInstances`, overlay formatting.
 - Playwright (`e2e/`): desktop right-click moves and WASD doesn't; mobile joystick drag moves and a tap doesn't; `?chasers=100` stays within 150 draw calls ([testing](testing.md)). The crowd test needs a server with `ARENA_DEBUG=1`.
 
-**Debug (dev builds):** keys C/X/G (spawn / clear chasers, toggle path/flow viz) with matching 44 px buttons, `?chasers=N`, an overlay with draw calls, KB/s, movement ms and the team level, and `window.__debug` (`ownPosition`, `predictedPosition`, `entityCount` (units only), `connected`, `drawCalls`, `heroStats`, `ownHealth`).
+**Debug (dev builds):** keys C/X/G (spawn 3 chasers / clear chasers / toggle path/flow viz) with matching 44 px buttons, `?chasers=N`, an overlay with draw calls, KB/s, movement ms and the team level, and `window.__debug` (`ownPosition`, `predictedPosition`, `entityCount` (units only), `connected`, `drawCalls`, `heroStats`, `ownHealth`).
 **Combat input and feedback (M4):** `attachMoveControls` adds right-click on an enemy → `attackUnit` (picked by `pickUnit` from the mirror), A + left-click → `attackMove`, Q → cast toward the cursor, and `TapInput` (a short, still touch anywhere → focus the enemy under it; never moves). `AbilityButton` (plain DOM until the Preact HUD) runs the drag/cancel/tap gesture (`abilityAim`); quick-cast aims with `aimAssistDir`, which uses the shared `selectTargets` over `createMirrorTargetEnv`. Attack commands go through `MoveInputSender` (input channel), casts through `CastSender` (message). Rendering: `ProjectileInstances` (1 draw call), `AimIndicator`, dead units hidden (`hide`), `RespawnBanner`, cooldown sweep and mana grey-out on the button (`cooldownFraction`). Prediction follows a focus target at its live mirrored position and holds in range; a dead own hero doesn't move. Debug hooks: `units`, `screenPos`, `ownDead`, `projectileCount`, `teamXp`, `send`.
 **Debug stat play (M3):** keys L (team level +1), H (haste stack), M (surge stack), K (slow stack), N (clear), U (hurt to 30%); an **S** button opens a touch drawer with the same six actions (44 px). `StatPanel` shows the own hero's `debug:heroStats` (finals, the moveSpeed formula with its parts, modifiers). None of these keys moves the unit.

@@ -3,7 +3,9 @@
 > **Phase:** `combat` (`AutoAttackSystem`, `ProjectileSystem`, `AreaSystem`); damage itself is applied in `effects` via `DamageService`
 > **Location:** `shared/src/sim/combat/` · **Related:** [abilities](abilities.md), [status-effects](status-effects.md), [triggers](triggers.md)
 
-> **Status (M4):** built: melee auto-attacks (windup/recovery with fractional carry), idle auto-acquire, focus, attack-move, `DamageService` (crit on attacks, amp/reduction, armor/MR), skillshot projectiles (`firstOnRay` swept hit, stop at pillars and the zone edge), death (creeps removed, bounty XP) and a demo hero respawn (5 s, until Prep exists). *Planned:* ranged auto-attacks (homing projectiles), areas, shields, lifesteal/heal, triggers, `DamageLog`, crowd-control flags.
+> **Status (M4):** built: melee auto-attacks (windup/recovery with fractional carry), idle auto-acquire, focus, attack-move, `DamageService` (crit on attacks, amp/reduction, armor/MR), skillshot projectiles (`firstOnRay` swept hit, stop at pillars and the zone edge), death (creeps removed, bounty XP) and a demo hero respawn (5 s, until Prep exists). *Planned:* ranged auto-attacks (homing projectiles), areas, shields, lifesteal/heal, `DamageLog`, crowd-control flags.
+
+> **Status (M5):** `DamageService.apply(ctx, target, amount, type, isAttack, rng)` takes the effect context: `damageDealt` carries `origin` (`kind:id`) and `trace` (the whole chain, e.g. `ability:ability.arc-bolt > trigger:item.cinder-codex > status:status.cinder-burn`), `Dying` keeps the lethal hit's context (`cause`, for `onKill`), and it is the single fire point of `onDamageDealt` / `onAttackHit` / `onDamageTaken` (only when HP was removed). Bounties go through `RewardService` (XP + gold).
 
 ## Purpose
 - Auto-attacks for every unit.

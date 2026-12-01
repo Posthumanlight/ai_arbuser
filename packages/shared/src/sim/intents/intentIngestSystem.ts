@@ -41,6 +41,10 @@ export function createIntentIngestSystem(): System {
   };
 
   const apply = (world: World, ctx: SimContext, e: EntityId, intent: Intent, trusted: boolean): void => {
+    if (intent.type === 'buyItem' || intent.type === 'sellItem') {
+      ctx.services.shopRequests.push(e, intent); // the shop is a menu: the dead may trade (ShopSystem rules)
+      return;
+    }
     const motion = world.get(e, Motion);
     const path = world.get(e, PathState);
     if (!motion || !path || !isActive(world, e)) return; // the dead take no orders

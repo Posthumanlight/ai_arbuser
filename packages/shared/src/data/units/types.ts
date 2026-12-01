@@ -31,6 +31,6 @@ export interface UnitDef {
   readonly attack?: { readonly kind: 'melee'; readonly windupFrac: number };
   /** Ability ids per slot (heroes). */
   readonly abilities?: Partial<Record<AbilitySlot, string>>;
-  /** Rewards for killing this unit (team XP). */
-  readonly bounty?: { readonly xp: number };
+  /** Rewards for killing this unit: team XP, and gold to the killing hero. */
+  readonly bounty?: { readonly xp: number; readonly gold?: number };
 }

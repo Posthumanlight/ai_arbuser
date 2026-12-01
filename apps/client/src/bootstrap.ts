@@ -1,6 +1,21 @@
 import { Vector3, WebGLRenderer } from 'three';
 import { Callbacks, type RoomClock } from '@colyseus/sdk';
-import { ABILITY_DEFS, ARENA_MAP, DEBUG_MSG, NavGrid, TICK_RATE, SYNCED_COMPONENTS, evaluateScalar, type AbilityDef, type HeroStatsData, type TeamId, type Vec2, type ZoneId } from '@arena/shared';
+import {
+  ABILITY_DEFS,
+  ARENA_MAP,
+  DEBUG_MSG,
+  GAME_MSG,
+  NavGrid,
+  SERVER_MSG,
+  TICK_RATE,
+  SYNCED_COMPONENTS,
+  evaluateScalar,
+  type AbilityDef,
+  type HeroStatsData,
+  type TeamId,
+  type Vec2,
+  type ZoneId,
+} from '@arena/shared';
 import { DebugControls } from './debug/DebugControls';
 import { DebugOverlay } from './debug/DebugOverlay';
 import { DebugViz, type VizPayload } from './debug/DebugViz';
@@ -13,6 +28,9 @@ import { pickUnit } from './input/pickUnit';
 import { AbilityButton } from './hud/AbilityButton';
 import { cooldownFraction } from './hud/cooldown';
 import { RespawnBanner } from './hud/RespawnBanner';
+import { mountHud } from './hud/mountHud';
+import { createHudStore } from './hud/store';
+import { SHOP_REJECTION_TEXT } from './hud/theme';
 import { AimIndicator } from './render/AimIndicator';
 import { ProjectileInstances } from './render/ProjectileInstances';
 import { CastSender } from './net/CastSender';
@@ -33,6 +51,8 @@ import { UnitInstances, type UnitStyle } from './render/UnitInstances';
 const INTERP_DELAY_MS = 100;
 const MAX_DPR = 2;
 const UNIT_CAPACITY = 64; // UnitInstances doubles this when exceeded
+/** The Preact HUD reads the mirror at most this often (client.md: ≤ 10 Hz). */
+const HUD_REFRESH_MS = 100;
 
 declare global {
   interface Window {
@@ -55,6 +75,9 @@ declare global {
       ownDead(): boolean;
       projectileCount(): number;
       teamXp(): number;
+      /** Own hero gold and inventory slots (null = empty), as the HUD shows them. */
+      gold(): number;
+      slots(): (string | null)[];
       /** Sends a debug message (server ignores it unless ARENA_DEBUG). */
       send(type: string, message: unknown): void;
     };
@@ -166,6 +189,18 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   const projectiles = new ProjectileInstances(scene, 32);
   const respawnBanner = new RespawnBanner(container);
 
+  // Preact HUD (shop, inventory, gold): a DOM overlay fed from the mirror at ≤ 10 Hz.
+  const hudStore = createHudStore();
+  const hudRoot = document.createElement('div');
+  container.appendChild(hudRoot);
+  /** Sends a gameplay message once joined. */
+  let gameSend: ((type: string, message: unknown) => void) | null = null;
+  mountHud(hudRoot, hudStore, {
+    buy: (itemId) => gameSend?.(GAME_MSG.buy, { itemId }),
+    sell: (slot) => gameSend?.(GAME_MSG.sell, { slot }),
+  });
+  let lastHudRefresh = 0;
+
   if (import.meta.env.DEV) {
     window.__debug = {
       ownPosition: () => {
@@ -216,6 +251,8 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
         return n;
       },
       teamXp: () => ((progressId !== null ? mirror.entities.get(progressId)?.components.teamProgress : undefined) as { xp?: number } | undefined)?.xp ?? 0,
+      gold: () => hudStore.hero.value.gold,
+      slots: () => [...hudStore.hero.value.slots],
       send: (type, message) => debugSend?.(type, message),
     };
   }
@@ -272,6 +309,11 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     clock = room.clock;
     prediction = new Prediction(room, mirror, env, nav);
     castSender = new CastSender(room);
+    gameSend = (type, message) => room.send(type, message);
+    room.onMessage(SERVER_MSG.shopRejected, (m: { reason?: unknown }) => {
+      const reason = typeof m.reason === 'string' && m.reason in SHOP_REJECTION_TEXT ? (m.reason as keyof typeof SHOP_REJECTION_TEXT) : null;
+      hudStore.toast.value = reason ? SHOP_REJECTION_TEXT[reason] : 'Refused';
+    });
     const state = room.state as { tick?: number };
     bindMirror(Callbacks.get(room), mirror, SYNCED_COMPONENTS.map((c) => c.name));
     room.onStateChange(() => afterPatch(state.tick ?? mirror.tick));
@@ -368,6 +410,10 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     bars.commit(rig.camera.quaternion);
     projectiles.commit();
     updateHud();
+    if (now - lastHudRefresh >= HUD_REFRESH_MS) {
+      hudStore.refresh(mirror, sessionId);
+      lastHudRefresh = now;
+    }
     if (ownId !== undefined) {
       rig.update(ownPos, dt, !snapped);
       snapped = true;

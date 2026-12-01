@@ -4,8 +4,8 @@
 Online, browser-based, **mobile-first** 2.5D arena MOBA. Inspired by the *Life of the Arena* (Warcraft III custom map) game loop:
 5 players, each controlling one hero, fight escalating **creep waves**, periodic **bosses**, and **PvP duels** between rounds.
 **Art direction:** stylized **fantasy/sci-fi**, in the vein of Heroes of the Storm: readable silhouettes, saturated colours, glowing accents.
-**Character construction:** each unit is built like an action figure from rigid, separable parts. This "figurine" analogy exists so that
-AI-generated models can be animated entirely from code (ADR 0007). It is a technique, not the visual style.
+**Characters:** each unit is a rigged, skinned model on a standard skeleton. Models are generated in Meshy.ai and rigged with Meshy or Mixamo. They are animated
+with library clips that code selects, times and blends (ADR 0012, which supersedes ADR 0007's rigid-part "figurine" approach).
 Runs on desktop and mobile browsers from one codebase.
 
 ### IP rule (hard)
@@ -34,11 +34,11 @@ apps/client/        Vite + Three.js: render/, input/, net/ (mirror, interpolatio
 apps/server/        Colyseus: match/ (MatchRoom, createMatch), sync/ (runtime Schema + SyncAdapter)
 packages/shared/    Pure game code (NO three/colyseus/DOM/node imports — ESLint-enforced)
   src/ecs/          World, components, queries
-  src/sim/          Phases, systems (intents, movement…), components, stats, simulation composition root
-  src/data/         Maps, units — typed data, all balance numbers live here
+  src/sim/          Phases, systems (intents, movement, combat, effects, status, triggers, items, economy…), components, stats, simulation composition root
+  src/data/         Maps, units, abilities, items, statuses, economy — typed data, all balance numbers live here
   src/net/          Intent schema (Valibot), message names
   src/testing/      createTestWorld (same composition root as the server)
-packages/figurines/ *planned*: rigid-part model loader (GLB), procedural builder, animation presets (client-only)
+packages/visuals/   *planned*: skinned GLB loader, clip packs + AnimationController, crowd animator, VFX (client-only)
 e2e/                Playwright smoke (desktop + mobile landscape)
 docs/design/        Game rules — the *what* (match flow, heroes, progression, enemies, duels, controls)
 docs/architecture/  Code design — the *how* (ECS, tick pipeline, netcode, client, data, testing, systems/)
@@ -64,7 +64,7 @@ docs/adr/           Decision records — the *why*
 
 *Planned:* `npm run loadtest`.
 
-**Debug tooling:** `npm run dev` loads `apps/server/dev.env` (`ARENA_DEBUG=1`), which enables the `debug:*` messages (spawn/clear chasers, path/flow viz, stats). The client shows them in dev builds only: keys C/X/G, on-screen buttons, `?chasers=N`; stat play: keys L (level up), H/M/K (haste/surge/slow stack), N (clear), U (hurt), the S touch drawer, and a stat panel. Combat (M4): right-click an enemy to attack, A + left-click attack-move, Q skillshot at the cursor; mobile: tap an enemy, drag/tap the Q button. `debug:spawnPosts` places two training posts for deterministic tests. A server started without that env ignores them, which also applies to a server reused by `npm run e2e` (the crowd test needs debug mode).
+**Debug tooling:** `npm run dev` loads `apps/server/dev.env` (`ARENA_DEBUG=1`), which enables the `debug:*` messages (spawn/clear chasers, path/flow viz, stats). The client shows them in dev builds only: keys C/X/G (C spawns 3 chasers), on-screen buttons, `?chasers=N`; stat play: keys L (level up), H/M/K (haste/surge/slow stack), N (clear), U (hurt), the S touch drawer, and a stat panel. Combat (M4): right-click an enemy to attack, A + left-click attack-move, Q skillshot at the cursor; mobile: tap an enemy, drag/tap the Q button. `debug:spawnPosts` places two training posts for deterministic tests. Shop (M5): B or the Shop button opens it, tap an inventory slot to sell; dev key O (or the S drawer) grants 500 gold; the stat panel lists modifier sources, statuses and traced hits. A server started without that env ignores them, which also applies to a server reused by `npm run e2e` (the crowd test needs debug mode).
 
 ## Architecture rules
 ### Simulation & netcode
@@ -100,11 +100,21 @@ Out (don't build yet, but don't block): accounts, persistence, ranked, cosmetics
 ## Rendering & art
 - **Camera:** LoL-style perspective, ~55° pitch, follows own hero, fixed yaw. Same framing on mobile (slightly wider FOV in portrait is allowed; landscape is primary).
 - **Look:** stylized fantasy/sci-fi, low/mid-poly. Painterly palette textures (small atlases), toon/Lambert shading with rim light and emissive accents (runes, energy). Team-coloured ground rings under units. Blob shadows, not shadow maps, on mobile.
-- **Rigid-part convention** (every model must comply): a unit is a hierarchy of rigid named parts —
-  `body`, `head`, `armL`, `armR`, `weapon`, optional `legL`, `legR`, `extra*`. Pivots at joints.
-  - Heroes/bosses: AI-generated GLB, post-processed to the part convention (split, named, pivoted, decimated, Draco/meshopt-compressed). Record the generator + prompt next to each asset.
-  - Creeps/props: built procedurally from primitives in `packages/figurines`, or AI GLB where primitives clash with the stylized look (ADR 0007 risk note).
-- **Animation = code ("library-style").** A preset library of pure functions `(t, params) → part transforms`: idle breathe, stride-walk, attack swing/lunge/shoot, cast, hit flinch, stun reel, death collapse, spawn warp-in, victory pose. Use overshoot and follow-through so rigid parts don't read as stiff. Animations are driven by sim state + time, are reusable across any model, and use no skeletal rigs or `AnimationMixer` unless explicitly approved.
+- **Skinned models on standard skeletons** (ADR 0012, supersedes ADR 0007). Applies to every unit: heroes, bosses and creeps.
+  - **Model:** a `SkinnedMesh` GLB generated in **Meshy.ai** and rigged with Meshy auto-rigging or **Mixamo**.
+  - **Post-processing:** bone names normalised (Mixamo names for humanoids, fingers dropped), decimated, meshopt/Draco-compressed.
+  - **Provenance:** record the generator, prompt, rig tool and clip sources in `assets/<id>/provenance.json`.
+  - **Weapons and VFX** attach to bone sockets.
+- **Animation = library clips, chosen by code.**
+  - **Clips:** each skeleton family has one shared clip pack (Mixamo/Meshy clips): idle, run, attack, cast, castChannel, hit, stun, death, spawn, victory.
+  - **Playback:** Three.js `AnimationMixer`.
+  - **`AnimationController`:**
+    - maps sim state and events to clips
+    - fits `timeScale` to sim timing (the attack clip's `hitTime` lands at the end of the windup)
+    - crossfades
+    - seeks to `now − startedAt` so it resumes after a reconnect
+  - **Creep crowds:** baked animation textures on one `InstancedMesh` per creep visual.
+  - **Licensing:** never ship raw Mixamo FBX files. Clips ship only inside our processed GLBs.
 - VFX are code too: particles/decals/tweens, no baked video/sprite sheets by default.
 
 ## Mobile-first rules

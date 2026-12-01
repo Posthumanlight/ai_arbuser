@@ -5,7 +5,8 @@ export interface DebugSink {
   send(type: string, message: unknown): void;
 }
 
-const SPAWN_BATCH = 20;
+/** Chasers per C press / button tap: a small group, for fights you can follow. Crowds: `?chasers=N`. */
+const SPAWN_BATCH = 3;
 
 /**
  * Dev-only controls: keys C (spawn chasers) / X (clear) / G (toggle viz), three matching on-screen

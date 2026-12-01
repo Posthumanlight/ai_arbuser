@@ -21,7 +21,9 @@ export function createEffectResolveSystem(): System {
   const build = (world: World): EffectApi => ({
     damage(ctx, target, def) {
       const c = current!;
-      return c.services.damage.apply(ctx.source, ctx.sourceStats, target, scalarIn(ctx, def.amount), def.damageType, def.isAttack ?? false, c.rng);
+      const stats = c.services.stats;
+      const amount = def.amount.targetRatios ? scalarIn(ctx, def.amount, (k) => stats.get(target, k)) : scalarIn(ctx, def.amount);
+      return c.services.damage.apply(ctx, target, amount, def.damageType, def.isAttack ?? false, c.rng);
     },
     select(ctx, selector, out) {
       out.length = 0;
@@ -42,6 +44,10 @@ export function createEffectResolveSystem(): System {
     },
     spawnProjectile(ctx, def) {
       spawnProjectile(world, ctx, def);
+    },
+    applyStatus(ctx, def) {
+      const to = def.to === 'source' ? ctx.source : ctx.target;
+      if (to !== undefined) current!.services.statuses.apply(to, def.status, ctx, current!.tick);
     },
     enqueue(def: EffectDef, ctx: EffectContext) {
       current!.services.effects.enqueue(def, ctx);

@@ -8,6 +8,6 @@ export const CHASER_UNIT: UnitDef = {
   stats: { base: { maxHp: 220, attackDamage: 18, armor: 5, attackSpeed: 1, attackRange: 0.6, moveSpeed: 4 } },
   visual: 'placeholder.chaser',
   attack: { kind: 'melee', windupFrac: 0.3 },
-  bounty: { xp: 20 },
+  bounty: { xp: 20, gold: 25 },
   brain: { kind: 'chaser', aggroRadius: 12, leashFactor: 1.5, engageRadius: 3, followRange: 0.3, thinkInterval: 4, minTargetTicks: 20 },
 };

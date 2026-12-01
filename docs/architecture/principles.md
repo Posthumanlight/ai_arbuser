@@ -32,7 +32,7 @@ DRY is about **knowledge**, not text. Two systems that happen to look alike but 
 
 **O: Open/Closed.**
 - New **content** means new data, with no code change.
-- New **mechanics** mean registering a new handler: an effect type, trigger type, behavior tree node, view factory or animation preset.
+- New **mechanics** mean registering a new handler: an effect type, trigger type, behavior tree node, view factory or clip mapping.
 - Core systems dispatch through **registries keyed by a discriminated union**, typed so a missing handler is a compile error:
   ```ts
   type EffectHandlers = { [K in EffectDef['type']]: EffectHandler<Extract<EffectDef, { type: K }>> };

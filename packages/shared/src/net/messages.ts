@@ -22,6 +22,8 @@ export const DEBUG_MSG = {
   spawnPosts: 'debug:spawnPosts',
   /** Server to each client every 500 ms: HeroStatsData for that client's own hero. */
   heroStats: 'debug:heroStats',
+  /** `{}`: grant ECONOMY.debugGold to the sender's hero. */
+  gold: 'debug:gold',
 } as const;
 
 /** Payload of `debug:heroStats`: the own hero's numbers for the dev stat panel. */
@@ -34,13 +36,36 @@ export interface HeroStatsData {
   finals: Record<StatKey, number>;
   moveSpeed: StatBreakdown;
   modifiers: Modifier[];
+  /** Statuses held now (expiresAt null = permanent). */
+  statuses: { statusId: string; expiresAt: number | null; source: number }[];
+  /** The hero's last hits, newest last: `<trace> → #<target> <amount>` (at most HERO_TRACE_LIMIT). */
+  traces: string[];
 }
+
+/** How many traced hits `debug:heroStats` carries. */
+export const HERO_TRACE_LIMIT = 5;
 
 /** Gameplay messages (client → server), parsed by hand (never Colyseus validate()). */
 export const GAME_MSG = {
   /** `{ slot, x, y }`: cast the ability in `slot` toward the sim point (x, y). */
   cast: 'cast',
+  /** `{ itemId }`: buy an item (recipes consume owned components). */
+  buy: 'buy',
+  /** `{ slot }`: sell the item in an inventory slot. */
+  sell: 'sell',
 } as const;
+
+/** Server → one client (not sim events: those stay server-side until the event channel exists). */
+export const SERVER_MSG = {
+  /** `{ reason }` (a ShopRejection): the client's own buy/sell was refused. */
+  shopRejected: 'shop:rejected',
+} as const;
+
+/**
+ * Message commands (cast, buy, sell) a client may queue per tick; extras are dropped and counted. A player
+ * acts on at most one of each per tick, so a burst only costs the server work (and rejection replies).
+ */
+export const MAX_COMMANDS_PER_TICK = 4;
 
 /** Largest `n` accepted by `debug:spawnChasers`. */
 export const DEBUG_MAX_CHASERS = 200;

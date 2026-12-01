@@ -17,6 +17,8 @@ Turn kills, round clears and duel results into **team XP** and **individual gold
 
 > **Status (M3):** `TeamProgress`, `ProgressService.grantTeamXp` (multi-level-up, `teamLevelUp`, heroes marked dirty) and the `xpToNext` curve are built. XP sources (kills, round clears) arrive with combat and the match director; until then the dev-only `debug:grantLevel` grants exactly one level.
 
+> **Status (M5):** `RewardService` is the single XP/gold entry: `onKill(victim, killer)` (team XP when the killer is on the heroes' team; the victim's `bounty.gold` to the killer's `Wallet`, last-hit only), `grantGold(unit, n, 'kill' | 'sell' | 'debug')` → `goldGained`. A kill by a status pulse credits its applier. *Planned:* gold sharing by radius, round/boss/duel rewards.
+
 There is **no per-hero `Level` component**. Every system that needs a level reads `TeamProgress.level` through `LevelSource` (ISP):
 ```ts
 interface LevelSource { teamLevel(): number }   // injected into StatService, Scalar evaluation, UI

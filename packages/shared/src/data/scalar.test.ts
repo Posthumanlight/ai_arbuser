@@ -23,3 +23,12 @@ describe('evaluateScalar', () => {
     expect(evaluateScalar({ base: 4 }, 7, stats({}))).toBe(4);
   });
 });
+
+describe('evaluateScalar targetRatios', () => {
+  it('targetRatios scale by the target stat', () => {
+    expect(evaluateScalar({ targetRatios: { maxHp: 0.1 } }, 1, stats({}), stats({ maxHp: 220 }))).toBeCloseTo(22);
+  });
+  it('targetRatios without a target are 0', () => {
+    expect(evaluateScalar({ targetRatios: { maxHp: 0.1 } }, 1, stats({}))).toBe(0);
+  });
+});

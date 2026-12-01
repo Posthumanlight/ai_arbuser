@@ -1,4 +1,4 @@
-import { DEBUG_MSG, type DebugModPreset } from '@arena/shared';
+import { DEBUG_MSG, ECONOMY, type DebugModPreset } from '@arena/shared';
 import type { DebugSink } from './DebugControls';
 import { debugButton, MIN_TOUCH_PX } from './debugButton';
 
@@ -18,11 +18,12 @@ const ACTIONS: readonly Action[] = [
   { key: 'k', label: 'K', title: 'Slow: moveSpeed %mul ×0.7', send: preset('slow') },
   { key: 'n', label: 'N', title: 'Clear debug modifiers', send: (s) => s.send(DEBUG_MSG.clearModifiers, {}) },
   { key: 'u', label: 'U', title: 'Hurt: hp and mana to 30%', send: (s) => s.send(DEBUG_MSG.hurt, {}) },
+  { key: 'o', label: 'O', title: `Gold +${ECONOMY.debugGold}`, send: (s) => s.send(DEBUG_MSG.gold, {}) },
 ];
 
 /**
- * Dev-only stat play: keys L (level up), H/M/K (haste/surge/slow stack), N (clear), U (hurt), and an
- * "S" button that opens a touch drawer with the same six actions. None of them moves the unit.
+ * Dev-only stat play: keys L (level up), H/M/K (haste/surge/slow stack), N (clear), U (hurt), O (gold), and an
+ * "S" button that opens a touch drawer with the same actions. None of them moves the unit.
  */
 export class StatControls {
   private readonly root = document.createElement('div');

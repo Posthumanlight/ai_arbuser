@@ -5,6 +5,12 @@
 
 > **Status (M4):** built: `AbilityDef` data, `Scalar`/`evaluateScalar`, `validateCast` (shared by server and HUD), `CastSystem` (mana, cooldown with haste, cast time, aim: direction to the clicked point, the facing when the point is on the caster, clamped to range), the effect queue with handlers `damage`, `spawnProjectile`, `select`, and the target toolkit (`selectTargets` circle/cone/line with sort and max, `countTargets`, `firstOnRay`). Demo ability: Arc Bolt (Q). *Planned:* unit targeting, channels, statuses, areas, motion, triggers, scripts.
 
+> **Status (M5):**
+> - `EffectContext` carries `trace` (root cause first; `origin` is its last step) and `deriveContext(parent, origin, …)` builds trigger and status steps (`formatTrace` prints `kind:id > …`).
+> - `Scalar.targetRatios` scale by the **target's** live final stats when the effect resolves (`{ targetRatios: { maxHp: 0.1 } }` = 10% of the target's max HP); the registry allows them only in damage amounts.
+> - New effect `applyStatus { status, to? }`; `onCast` fires on cast completion.
+> - The registry validates every effect tree (abilities, status pulses, trigger effects) with one recursive walk, including `applyStatus` status ids.
+
 ## Purpose
 One data-driven model for **everything that does something**:
 - hero abilities
@@ -39,7 +45,7 @@ interface AbilityDef {
   tags?: AbilityTag[];                // 'movement' | 'ultimate' | 'basic' | 'aoe' (filters, UI, AI)
   aiHints?: AiUsageHint[];            // when AI should use it (see enemy-ai.md)
   telegraph?: TelegraphShape;         // enemy abilities: shown during castTime
-  visual?: { castPreset?: AnimPresetId; vfx?: VfxId };
+  visual?: { castClip?: ClipName; vfx?: VfxId };
 }
 
 type TargetingDef =

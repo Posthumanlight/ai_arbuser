@@ -5,6 +5,7 @@ import {
   Health,
   Mana,
   STAT_KEYS,
+  Statuses,
   TeamProgress,
   type DebugModPreset,
   type EntityId,
@@ -64,8 +65,8 @@ export function hurtHero(sim: Simulation, hero: EntityId): void {
   if (m) m.mp = sim.stats.get(hero, 'maxMana') * DEBUG_HURT_FRACTION;
 }
 
-/** The own hero's numbers for the dev stat panel (`debug:heroStats`). */
-export function buildHeroStats(sim: Simulation, hero: EntityId): HeroStatsData {
+/** The own hero's numbers for the dev stat panel (`debug:heroStats`); `traces` are its last traced hits. */
+export function buildHeroStats(sim: Simulation, hero: EntityId, traces: readonly string[] = []): HeroStatsData {
   const finals = {} as Record<StatKey, number>;
   for (const k of STAT_KEYS) finals[k] = sim.stats.get(hero, k);
   const moveSpeed: StatBreakdown = { base: 0, flat: 0, addSum: 0, mulProd: 1, final: 0 };
@@ -81,5 +82,7 @@ export function buildHeroStats(sim: Simulation, hero: EntityId): HeroStatsData {
     finals,
     moveSpeed,
     modifiers: sim.stats.modifiers(hero).map((m) => ({ ...m })),
+    statuses: (sim.world.get(hero, Statuses)?.list ?? []).map((s) => ({ statusId: s.statusId, expiresAt: s.expiresAt, source: s.source })),
+    traces: [...traces],
   };
 }

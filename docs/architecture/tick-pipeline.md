@@ -25,7 +25,7 @@ flowchart LR
 | 10 | `director` | `MatchDirectorSystem`, `SpawnerSystem`, `DuelSystem` | Match state machine (Prep revives, wipe → defeat), spawning, duel orchestration ([match-director](systems/match-director.md)) |
 | 11 | `score` | `ScoreSystem` | Turns this tick's events into score ([match-director](systems/match-director.md#score)) |
 
-**As built (M4):** intents → `IntentIngestSystem`; ai → `ChaserBrainSystem`; casting → `CastSystem`; movement → spatial index, occupancy, flow field, engagement slots, path, steering, integrate, spatial index; combat → `AutoAttackSystem`, `ProjectileSystem`; effects → `EffectResolveSystem`; stats → `StatRecomputeSystem`, `RegenSystem`; death → `DeathSystem`; director → `RespawnSystem` (demo rule). `CcFlagsSystem`, `ShopSystem`, `StatusTickSystem`, areas, rewards beyond bounty XP and the match director are *planned*.
+**As built (M5):** intents → `IntentIngestSystem` (buy/sell go to the shop queue, even for a dead hero); ai → `ChaserBrainSystem`; casting → `ShopSystem` (always open in M5: `ShopRules`), `CastSystem` (fires `onCast`); movement → spatial index, occupancy, flow field, engagement slots, path, steering, integrate, spatial index; combat → `AutoAttackSystem`, `ProjectileSystem`; status → `StatusTickSystem` (pulses, expiry); effects → `EffectResolveSystem` (DamageService fires damage triggers; their effects resolve in the same drain); stats → `StatRecomputeSystem`, `RegenSystem`; death → `DeathSystem` (`onKill`, bounty XP + gold through `RewardService`, timed statuses cleared on hero death); director → `RespawnSystem` (demo rule). `CcFlagsSystem`, areas, round rewards and the match director are *planned*.
 
 **Why this order:**
 - Decisions (1–2) come before actions (3–5).

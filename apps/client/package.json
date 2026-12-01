@@ -13,6 +13,8 @@
     "@arena/shared": "0.1.0",
     "@colyseus/schema": "5.0.51",
     "@colyseus/sdk": "0.18.10",
+    "@preact/signals": "2.11.4",
+    "preact": "11.2.0",
     "three": "0.187.0"
   },
   "devDependencies": {

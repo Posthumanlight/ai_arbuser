@@ -2,6 +2,8 @@ import type { ComponentType } from '../../ecs';
 import { AbilityCooldowns } from '../abilities/abilitySet';
 import { ProjectileView } from '../combat/projectile';
 import { TeamProgress } from '../progression/teamProgress';
+import { Wallet } from '../economy/wallet';
+import { Inventory } from '../items/inventory';
 import { Collider, Dead, Facing, Health, Mana, Owner, Position, Team, UnitKind, UnitStats, Visual, Zone } from './core';
 
 /**
@@ -25,4 +27,6 @@ export const SYNCED_COMPONENTS: readonly ComponentType<object>[] = [
   Dead,
   AbilityCooldowns,
   ProjectileView,
+  Wallet,
+  Inventory,
 ];

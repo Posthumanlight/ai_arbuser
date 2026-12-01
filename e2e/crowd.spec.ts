@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { dist, drawCalls, entityCount, joinAndWait, ownPosition } from './helpers';
+import { debugSend, dist, drawCalls, entityCount, joinAndWait, ownPosition } from './helpers';
 
 const CROWD = 100;
 const MIN_ALIVE_CHASERS = 60;
@@ -17,13 +17,13 @@ test.describe('crowd', () => {
 
     // Geometry: chasers spawn on a spiral of radius 14 around the origin (debug.ts), run at 4 u/s and converge on
     // the hero (5 u/s). First walk the hero to the arena wall (r ~ 17, outside the spiral, nothing near it), THEN
-    // spawn the crowd (5 x key C = 100). The hero is against the wall and every chaser starts >= ~3 units away, so
+    // spawn the crowd (one debug:spawnChasers of 100; key C spawns only 3). The hero is against the wall and every chaser starts >= ~3 units away, so
     // a click sent right after the spawn starts moving it along the wall before any ring can form.
     await click(0.97, 0.5);
     await expect.poll(async () => (await ownPosition(page))!.x, { timeout: 8_000, message: 'hero reached the wall' }).toBeGreaterThan(16);
     await expect.poll(async () => { const a = (await ownPosition(page))!; await page.waitForTimeout(300); return dist(a, (await ownPosition(page))!); }).toBeLessThan(0.01);
 
-    for (let i = 0; i < 5; i++) await page.keyboard.press('c');
+    await debugSend(page, 'debug:spawnChasers', { n: CROWD });
     const atWall = (await ownPosition(page))!;
     await click(0.5, 0.05); // along the wall (screen up = sim y), away from where the chasers come from
 

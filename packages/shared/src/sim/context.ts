@@ -16,6 +16,12 @@ import type { EffectQueue } from './effects/effectQueue';
 import type { TargetEnv } from './targeting/targetEnv';
 import type { ProgressService } from './progression/progressService';
 import type { Rng } from './rng';
+import type { StatusService } from './status/statusService';
+import type { TriggerIndex } from './triggers/triggerIndex';
+import type { RewardService } from './economy/rewardService';
+import type { ItemService } from './items/itemService';
+import type { ShopRules } from './items/shopRules';
+import type { ShopRequests } from './items/shopSystem';
 
 export interface SimServices {
   readonly nav: NavGrid;
@@ -39,8 +45,20 @@ export interface SimServices {
   readonly damage: DamageService;
   /** Target selection over the world (spatial hash broadphase). */
   readonly targets: TargetEnv;
-  /** Team XP and level (kill bounties, rounds). */
+  /** Team XP and level (read it; grant through `rewards`). */
   readonly progress: ProgressService;
+  /** The single entry point for XP and gold (bounties, refunds, debug). */
+  readonly rewards: RewardService;
+  /** The only place statuses are added and removed (buffs, DoTs, item passives). */
+  readonly statuses: StatusService;
+  /** Status-owned trigger subscriptions; fired by DamageService, CastSystem and DeathSystem. */
+  readonly triggers: TriggerIndex;
+  /** Item modifiers and passives (what holding an item means). */
+  readonly items: ItemService;
+  /** When the shop trades and at what refund (swapped by the match director later). */
+  readonly shopRules: ShopRules;
+  /** Buy/sell orders of this tick, ingested from intents. */
+  readonly shopRequests: ShopRequests;
 }
 
 /** Everything a system may depend on (DIP: no globals, all injected). */

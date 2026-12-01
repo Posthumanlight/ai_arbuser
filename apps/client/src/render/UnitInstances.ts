@@ -64,7 +64,7 @@ const HIDDEN = new Matrix4().makeScale(0, 0, 0);
 /**
  * Every unit is one slot across 4 InstancedMeshes (body, head, nose, ring), so `drawCalls` is 4 for any
  * number of units. Freed slots are reused; capacity doubles by reallocating when exceeded.
- * Placeholder look, replaced by packages/figurines in the animation milestone.
+ * Placeholder look, replaced by packages/visuals (skinned models, ADR 0012) in the animation milestone.
  */
 export class UnitInstances {
   readonly drawCalls = PARTS.length;

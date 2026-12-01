@@ -12,19 +12,19 @@ flowchart LR
     net[net: intents, sync specs, events]
     sim --> net
   end
-  figurines["packages/figurines (client-only)"]
+  visuals["packages/visuals (client-only)"]
   client["apps/client"] --> shared
-  client --> figurines
+  client --> visuals
   server["apps/server"] --> shared
-  figurines -. "visual ids only" .-> data
+  visuals -. "visual ids only" .-> data
 ```
 
 | Package | Contains | May import | Must never import |
 |---|---|---|---|
 | `packages/shared` | ECS, simulation systems, game data, data registry, intent/event types, sync specs, shared validators | Small pure libraries (Valibot) | `three`, `colyseus`, `@colyseus/*`, DOM, Node APIs |
-| `packages/figurines` | Procedural figurine builder, GLB part loader, animation presets, VFX primitives | `three`, `shared` (types and visual ids only) | `colyseus`, sim systems |
-| `apps/server` | Colyseus rooms, matchmaking, sync adapter, composition root for the sim | `shared`, `colyseus` | `three`, `figurines`, `apps/client` |
-| `apps/client` | Renderer, input, HUD, net client, predictor, composition root for client services | `shared`, `figurines`, `three`, `@colyseus/sdk`, `preact` | `apps/server` |
+| `packages/visuals` | Skinned GLB loader, clip packs + `AnimationController`, crowd animator (baked animation textures), VFX primitives | `three`, `shared` (types and visual ids only) | `colyseus`, sim systems |
+| `apps/server` | Colyseus rooms, matchmaking, sync adapter, composition root for the sim | `shared`, `colyseus` | `three`, `visuals`, `apps/client` |
+| `apps/client` | Renderer, input, HUD, net client, predictor, composition root for client services | `shared`, `visuals`, `three`, `@colyseus/sdk`, `preact` | `apps/server` |
 
 Enforced by ESLint `no-restricted-imports` per package (`eslint.config.js`); each workspace typechecks on its own.
 

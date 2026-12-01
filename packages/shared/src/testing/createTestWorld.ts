@@ -2,6 +2,11 @@ import type { EntityId } from '../ecs';
 import type { ArenaMapDef, ZoneId } from '../data/maps/types';
 import { buildRegistry } from '../data/registry';
 import { ABILITY_DEFS } from '../data/abilities';
+import { STATUS_DEFS } from '../data/statuses';
+import type { StatusDef } from '../data/statuses/types';
+import { ITEM_DEFS } from '../data/items';
+import type { ItemDef } from '../data/items/types';
+import type { ShopRules } from '../sim/items/shopRules';
 import type { AbilityDef } from '../sim/abilities/types';
 import { CHASER_UNIT } from '../data/units/chaser';
 import { DUMMY_UNIT } from '../data/units/dummy';
@@ -28,12 +33,28 @@ export interface TestWorld {
  * `combat: false` strips auto-attacks from the stock units (same ids), for movement scenarios that must not
  * turn into fights.
  */
-export function createTestWorld(o: { seed?: number; units?: readonly UnitDef[]; abilities?: readonly AbilityDef[]; map?: ArenaMapDef; combat?: boolean } = {}): TestWorld {
+export function createTestWorld(
+  o: {
+    seed?: number;
+    units?: readonly UnitDef[];
+    abilities?: readonly AbilityDef[];
+    statuses?: readonly StatusDef[];
+    items?: readonly ItemDef[];
+    shopRules?: ShopRules;
+    map?: ArenaMapDef;
+    combat?: boolean;
+  } = {},
+): TestWorld {
   const stock: UnitDef[] = [DUMMY_UNIT, CHASER_UNIT].map((u) => (o.combat === false ? { ...u, attack: undefined } : u));
   const sim = createSimulation({
     seed: o.seed ?? 1,
+    ...(o.shopRules ? { shopRules: o.shopRules } : {}),
     // Default: the demo arena without pillars, so mechanics tests are independent of the layout.
-    data: buildRegistry({ units: [...stock, ...(o.units ?? [])], abilities: [...ABILITY_DEFS, ...(o.abilities ?? [])], map: o.map ?? OPEN_ARENA_MAP }),
+    data: buildRegistry({ units: [...stock, ...(o.units ?? [])], abilities: [...ABILITY_DEFS, ...(o.abilities ?? [])],
+      statuses: [...STATUS_DEFS, ...(o.statuses ?? [])],
+      items: [...ITEM_DEFS, ...(o.items ?? [])],
+      map: o.map ?? OPEN_ARENA_MAP,
+    }),
   });
   let queued: QueuedIntent[] = [];
   let seq = 0;

@@ -8,7 +8,8 @@ const signed = (v: number): string => (v < 0 ? `${v}` : `+${v}`);
 
 /**
  * Dev stat panel text: team level, hp/mana, the moveSpeed formula with its parts
- * (base + Σflat) × (1 + Σ%add) × Π%mul = final, every final stat, and the active modifiers.
+ * (base + Σflat) × (1 + Σ%add) × Π%mul = final, every final stat, the active modifiers (by source),
+ * the held statuses and the last traced hits (effect chains, M5).
  */
 export function formatHeroStats(d: HeroStatsData): string {
   const ms = d.moveSpeed;
@@ -21,5 +22,9 @@ export function formatHeroStats(d: HeroStatsData): string {
   for (let i = 0; i < stats.length; i += 3) lines.push(stats.slice(i, i + 3).join('  '));
   if (d.modifiers.length > 0) lines.push('modifiers:');
   for (const m of d.modifiers) lines.push(`  ${m.source} ${m.stat} ${OP_LABEL[m.op]} ${signed(m.value)}`);
+  if (d.statuses.length > 0) lines.push('statuses:');
+  for (const s of d.statuses) lines.push(`  ${s.statusId} ${s.expiresAt === null ? '(permanent)' : `until t${s.expiresAt}`} from #${s.source}`);
+  if (d.traces.length > 0) lines.push('hits:');
+  for (const t of d.traces) lines.push(`  ${t}`);
   return lines.join('\n');
 }

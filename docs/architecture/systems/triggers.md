@@ -3,6 +3,13 @@
 > **Phase:** fired synchronously inside `effects` (and at cast/kill points) · **Location:** `shared/src/sim/triggers/`
 > **Related:** [abilities](abilities.md), [status-effects](status-effects.md), [items-inventory](items-inventory.md)
 
+> **Status (M5):** built: `TriggerIndex` (registered/unregistered by the status service), types `onDamageDealt`, `onDamageTaken`, `onAttackHit` (DamageService, only when HP was removed), `onCast` (CastSystem, on completion) and `onKill` (DeathSystem, before rewards; its effects resolve in the next tick's effects phase). Filters `otherTeam`, `damageType`, `isAttack` and **`originKind`** (the causing context's origin: `ability` | `attack` | `trigger` | `status` | `item`), `chance` (seeded rng), `internalCooldown`.
+> - A fired trigger's context: source = owner (fresh stats snapshot), target = the event's other unit, trace + `trigger:<statusId>` (with the instance id, not printed).
+> - Proc guard: a trigger never fires for a cause whose trace already contains its own instance.
+> - Owners killed earlier in the phase don't fire (`isAliveNow`).
+>
+> *Planned:* `onHpBelow`, `onStatusApplied`.
+
 ## Purpose
 "When X happens to this unit, run effects Y." Triggers are how passives, item passives, on-hit effects, thorns, lifesteal-like procs and boss reactions are expressed, **without editing any system**. Triggers are the gameplay-chain mechanism; events are for observers only ([tick-pipeline](../tick-pipeline.md#events)).
 
@@ -75,7 +82,7 @@ interface TriggerIndex {          // service; maintained by the status system
 ```ts
 // passive status 'item.arc-gauntlet' (permanent, granted by the item)
 triggers: [{ on: 'onAttackHit', filter: { otherTeam: 'enemy' }, effects: [
-  { type: 'applyStatus', status: 'item.arc-gauntlet.counter', stacks: 1 },   // applied to self via ctx.source
+  { type: 'applyStatus', status: 'item.arc-gauntlet.counter', to: 'source' },   // the counter goes on the owner
 ]}]
 
 // counter status 'item.arc-gauntlet.counter'
@@ -86,12 +93,12 @@ triggers: [{ on: 'onAttackHit', filter: { otherTeam: 'enemy' }, effects: [
     ]},
   ]} }
 ```
-`applyStatus` inside a trigger targets the owner unless the effect is wrapped in a `select`. The 3rd hit's `ctx.target` (the enemy) is carried into `onMaxStacks`.
+`applyStatus` names its recipient: `to: 'target'` (default, the event's other unit) or `to: 'source'` (the owner). The 3rd hit's `ctx.target` (the enemy) is carried into `onMaxStacks`.
 
 **Boss reaction: at 30% HP, enrage once:**
 ```ts
 triggers: [{ on: 'onHpBelow', filter: { hpPct: 0.3 }, effects: [
-  { type: 'applyStatus', status: 'status.boss-enrage' },
+  { type: 'applyStatus', status: 'status.boss-enrage', to: 'source' },
 ]}]
 ```
 (Boss **phases** use behavior tree phase definitions ([enemy-ai](enemy-ai.md#boss-behavior-trees)). Use a trigger only for single reactions.)

@@ -14,7 +14,11 @@ export type PlayerIntent =
   /** Walk to a point, engaging enemies that come into attack range on the way. */
   | { type: 'attackMove'; x: number; y: number }
   /** Cast the ability in `slot` toward the point (x, y). */
-  | { type: 'cast'; slot: AbilitySlot; x: number; y: number };
+  | { type: 'cast'; slot: AbilitySlot; x: number; y: number }
+  /** Buy an item by id (recipes consume owned components). Accepted while dead. */
+  | { type: 'buyItem'; itemId: string }
+  /** Sell the item in an inventory slot. Accepted while dead. */
+  | { type: 'sellItem'; slot: number };
 
 /**
  * One command format for every controller: players, AI, bots, replays (tick-pipeline.md#intents).

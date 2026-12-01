@@ -21,6 +21,16 @@ export interface SpawnProjectileEffect {
   readonly onHit: readonly EffectDef[];
 }
 
+/** Effect `applyStatus`: put a status on `ctx.target` (default) or on `ctx.source` (status-effects.md). */
+export interface ApplyStatusEffect {
+  readonly type: 'applyStatus';
+  readonly status: string;
+  readonly to?: 'target' | 'source';
+}
+
+/** What started an effect chain step: an ability, an auto-attack, a trigger, a status pulse or a held item. */
+export type OriginKind = 'ability' | 'attack' | 'trigger' | 'status' | 'item';
+
 /** Effect `select`: run `effects` once per selected unit (with that unit as the target). */
 export interface SelectEffect {
   readonly type: 'select';
@@ -32,4 +42,4 @@ export interface SelectEffect {
  * Every gameplay action is data (ADR 0005). M4 implements this subset; statuses, areas and motion
  * arrive as new union members plus handlers (the handler registry is exhaustively typed).
  */
-export type EffectDef = DamageEffect | SpawnProjectileEffect | SelectEffect;
+export type EffectDef = DamageEffect | SpawnProjectileEffect | SelectEffect | ApplyStatusEffect;

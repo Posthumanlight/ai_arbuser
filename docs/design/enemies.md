@@ -5,7 +5,7 @@
 > Art direction: stylized fantasy/sci-fi. Enemies mix arcane constructs, feral beasts and rogue machines.
 
 ## Creep roles
-Variety comes from role + size + palette + accessories, built from the shared rigid-part model convention ([rendering-animation](../architecture/systems/rendering-animation.md)).
+Variety comes from role + size + palette + accessories, built on the shared skinned-model pipeline and per-family clip packs ([rendering-animation](../architecture/systems/rendering-animation.md)).
 
 | Role | Behaviour | Purpose |
 |---|---|---|

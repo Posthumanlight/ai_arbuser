@@ -19,13 +19,16 @@ data/
   scalar.ts             # Scalar + evaluateScalar (M4)
   combat.ts             # damage types, RESPAWN_SECONDS, effect depth/budget (M4)
   abilities/            # AbilityDef data (M4: arcBolt) + index (ABILITY_DEFS)
+  economy.ts            # ECONOMY: inventory slots, sell ratio, max components, debug gold (M5)
+  items/                # ItemDef data (M5: components.ts, advanced.ts) + index (ITEM_DEFS, shop order)
+  statuses/             # StatusDef data (M5: cinderBurn, cinderCodexPassive) + index (STATUS_DEFS)
   heroes/
     runeguard.ts        # hero def + its abilities + its statuses (co-located)
     voltshot.ts
     index.ts            # explicit list of heroes (no glob magic)
-  creeps/  bosses/  items/  statuses/   # shared statuses (stun, slow, …)
+  creeps/  bosses/                      # planned; shared statuses (stun, slow, …) join statuses/
   rounds.ts  duels.ts  score.ts  progression.ts  scaling.ts
-  visuals.ts            # visualId → procedural recipe or GLB path (rigid-part models)
+  visuals.ts            # visualId → GLB path, skeleton family, clip metadata (loop, hitTime) — ADR 0012
   registry.ts           # buildRegistry(): compile + validate
 ```
 
@@ -49,7 +52,7 @@ export const shockMine = {
                     { type: 'applyStatus', status: 'status.root', duration: { base: 1 } },
                   ] }] },
   ],
-  visual: { castPreset: 'castForward', vfx: 'vfx.shock-mine' },
+  visual: { castClip: 'cast', vfx: 'vfx.shock-mine' },
 } as const satisfies AbilityDef;
 ```
 

@@ -3,6 +3,15 @@
 > **Phase:** `casting` (`ShopSystem` handles buy/sell intents; item actives go through `CastSystem`) · **Location:** `shared/src/sim/items/`
 > **Rules:** [design/progression.md](../../design/progression.md#shop)
 
+> **Status (M5):** built:
+> - `Inventory` (6 slots, synced as flat fields `s0..s5`, '' = empty) and `Wallet` (synced `gold`) on heroes
+> - pure `resolvePurchase` (recursive components, lowest empty-or-freed slot), shared by the server and the shop HUD
+> - `ItemService` (modifiers with source `item:<slot>:<itemId>`; a passive is applied once however many held items grant it, counted from the inventory, and removed with the last one)
+> - `ShopRules` (injected; M5 demo rule `alwaysOpenShop`) and `ShopSystem` (phase `casting`): buy/sell intents, gold through `RewardService`, events `itemBought`/`itemSold`/`shopRejected`
+> - 8 draft items in `data/items/`, including the **Cinder Codex**: a data-only effect item (passive status → `onDamageDealt` trigger filtered to `originKind: 'ability'` → `status.cinder-burn`, 10% of the target's max HP per second for 5 s, `true` damage)
+>
+> A dead hero can shop (the shop is a menu; buy/sell intents skip the "dead take no orders" gate). *Planned:* `uniqueGroup`, item actives, undo, Prep-only rules from the match director.
+
 ## Purpose
 Items are **bundles of existing mechanics**: stat modifiers, a passive status and an optional active ability. The item system only manages ownership, slots, gold and recipes. Everything an item *does* is reused from [stats](stats-modifiers.md), [statuses](status-effects.md), [triggers](triggers.md) and [abilities](abilities.md) (DRY).
 
@@ -23,7 +32,7 @@ interface ItemDef {
   components?: ItemId[];                // advanced only
   modifiers?: { stat: StatKey; op: ModOp; value: number }[];
   passive?: StatusId;                   // permanent status granted while held (triggers live there)
-  uniqueGroup?: string;                 // passives in the same group don't stack (only one status applied)
+  uniqueGroup?: string;                 // planned: passives in the same group don't stack (M5: a passive status id is applied once)
   active?: AbilityId;                   // uses the full ability lifecycle (cooldown per item slot)
   shopCategory: 'attack' | 'magic' | 'defense' | 'utility';
   visual: { icon: IconId };
@@ -43,7 +52,7 @@ interface ItemDef {
 
 **`applyItem(e, slot, def)`:**
 - Add modifiers with source `item:<slot>`.
-- If `passive` is set and its `uniqueGroup` isn't already provided by another held item, `applyStatus(passive, permanent)`.
+- If `passive` is set and no other held item already grants that status, apply it (permanent). M5 counts holders from the inventory; `uniqueGroup` (several statuses sharing a group) comes later.
 - **`removeItem`** reverses this (by source/instance), then re-checks the unique group in case another held item now provides that passive.
 
 **Active use** (`useItem` intent): resolves to `def.active` (scaled by team level like any ability) and goes through the **same** `CastSystem` path. The cooldown is stored on the item slot (`activeReadyAt`). Items are never used up.

@@ -47,6 +47,10 @@ class MatchRoom extends Room<MatchState> {
 | Type | Payload | Notes |
 |---|---|---|
 | `cast` | `{ slot, x, y }` | Cast the ability in `slot` toward the sim point. Parsed by hand (`parseCast`: known slot, finite coordinates within ±1000); invalid → dropped and counted, sender stays connected. Queued into the next tick's inbox after the movement frames. Not predicted |
+| `buy` | `{ itemId }` | Buy an item (recipes consume owned components). `parseBuy`: a known catalog id of at most 64 chars, else dropped and counted. Shop rules (open, gold, slots) are the sim's (`ShopSystem`). Queued with casts in one ordered command queue, at most `MAX_COMMANDS_PER_TICK` (4) message commands per client per tick (extras dropped and counted). Accepted while dead. Not predicted |
+| `sell` | `{ slot }` | Sell the item in an inventory slot (refund floor(cost × 0.6) via `RewardService`). `parseSell`: an integer slot index, else dropped and counted |
+
+Server → one client: `shop:rejected` (`SERVER_MSG.shopRejected`, `{ reason }`: `closed` | `gold` | `slots` | `unknownItem` | `emptySlot`), sent only to the buyer, at most once per tick (the first reason; toast). Sim events are not relayed yet, so this message stands in for `shopRejected` until the event channel exists.
 
 ### Other messages (client → server)
 | Type | Payload | Notes |
@@ -59,9 +63,10 @@ class MatchRoom extends Room<MatchState> {
 | `debug:modifier` | `{ preset }` | One more stack of `haste` / `surge` / `slow` (`DEBUG_MOD_PRESETS`) on the sender's hero, at most 5 per preset. An invalid preset is dropped (`droppedMessages`) |
 | `debug:clearModifiers` | `{}` | Removes every debug modifier from the sender's hero |
 | `debug:spawnPosts` | `{}` | Two still, harmless training posts 4 and 6 units east of the sender's hero (deterministic e2e targets) |
-| `debug:hurt` | `{}` | Sender's hero hp and mana to 30% of max (dev-only direct write; there is no damage pipeline yet) |
+| `debug:hurt` | `{}` | Sender's hero hp and mana to 30% of max (dev-only direct write) |
+| `debug:gold` | `{}` | Grants `ECONOMY.debugGold` (500) to the sender's hero through `RewardService` |
 
-Server → client debug: `debug:stats` (movement ms, step ms; every 500 ms to everyone in debug mode), `debug:heroStats` (`HeroStatsData`: the receiver's own hero's finals, moveSpeed breakdown and modifiers; every 500 ms, each client only its own) and `debug:vizData`. They are parsed by hand, because Colyseus `validate()` disconnects the sender on an invalid payload.
+Server → client debug: `debug:stats` (movement ms, step ms; every 500 ms to everyone in debug mode), `debug:heroStats` (`HeroStatsData`: the receiver's own hero's finals, moveSpeed breakdown, modifiers by source, held statuses and its last `HERO_TRACE_LIMIT` (5) traced hits `<trace> → #<target> <amount>`; every 500 ms, each client only its own) and `debug:vizData`. They are parsed by hand, because Colyseus `validate()` disconnects the sender on an invalid payload.
 
 ## Sync adapter (server → client state)
 
@@ -88,8 +93,8 @@ export const AbilitySet = defineComponent<AbilitySetData>('abilities', {
 
 `to`: `'all'` (default), `'owner'` (fields only the owning player needs, e.g. an owner-only resource or exact gold of others if hidden; movement acks come from the Colyseus input channel, there is no intent `seq`), `'team'`. Everyone in a match is on the same team, so v1 mostly uses `all` and `owner`. Area-of-interest filtering (`nearby`) is **YAGNI** until profiling shows we need it; the arena is small.
 
-### Synced components (M3, M4)
-`position`, `facing`, `collider`, `zone`, `owner`, `unitKind`, `visual`, `team`, plus `unitStats` (`maxHp` u32, `maxMana` u32, `moveSpeed` f32), `health` (`hp` u32), `mana` (`mp` u32) and `teamProgress` (`xp`, `level`, `xpToNext` u32, on the match singleton only). M4 adds `unitStats.attackRange` (f32), `dead` (`respawnAt` u32), `abilityCooldowns` (`qId`, `qReadyAt`, `qStartedAt`) and `projectileView` (`radius` f32, projectiles only). The list lives in `sim/components/synced.ts`. Clients treat an entity as a unit only when it has a `unitKind` (projectiles and the match singleton have none).
+### Synced components (M3–M5)
+`position`, `facing`, `collider`, `zone`, `owner`, `unitKind`, `visual`, `team`, plus `unitStats` (`maxHp` u32, `maxMana` u32, `moveSpeed` f32), `health` (`hp` u32), `mana` (`mp` u32) and `teamProgress` (`xp`, `level`, `xpToNext` u32, on the match singleton only). M4 adds `unitStats.attackRange` (f32), `dead` (`respawnAt` u32), `abilityCooldowns` (`qId`, `qReadyAt`, `qStartedAt`) and `projectileView` (`radius` f32, projectiles only). M5 adds `wallet` (`gold` u32, heroes) and `inventory` (`s0`..`s5` strings, '' = empty; the registry checks `ECONOMY.inventorySlots` fits). Statuses are not synced yet. The list lives in `sim/components/synced.ts`. Clients treat an entity as a unit only when it has a `unitKind` (projectiles and the match singleton have none).
 
 ### Adapter responsibilities
 1. **At startup:** iterate the registered components that have `sync`, and build one Schema class per component plus `NetEntity` (a map of optional component children) and `MatchState { entities: MapSchema<NetEntity>; players: MapSchema<PlayerInfo>; match: MatchInfo }`. If runtime Schema creation isn't supported, generate the Schema source from the specs at build time (same specs, so still DRY).

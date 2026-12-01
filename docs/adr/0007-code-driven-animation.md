@@ -1,6 +1,6 @@
 # ADR 0007: Code-driven animation on rigid-part models
 
-**Status:** accepted (owner decision). *Revised 2026-11-26: art direction is stylized fantasy/sci-fi. "Toy figurines" describes the construction technique, not the look.*
+**Status:** **superseded by [ADR 0012](0012-skinned-skeletal-animation.md)** (owner decision, 2026-11-30: standard rigged skeletons with Meshy.ai/Mixamo). Kept as a record. Was: accepted (owner decision). *Revised 2026-11-26: art direction is stylized fantasy/sci-fi. "Toy figurines" describes the construction technique, not the look.*
 
 ## Context
 - **Art direction:** stylized fantasy/sci-fi in the vein of Heroes of the Storm. Readable silhouettes, saturated colours, glowing accents.

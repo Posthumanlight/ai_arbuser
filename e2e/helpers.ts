@@ -9,7 +9,7 @@ export interface Vec2 {
 export interface HeroStats {
   level: number;
   mp: number;
-  finals: { moveSpeed: number; maxHp: number };
+  finals: { moveSpeed: number; maxHp: number; attackDamage: number };
   modifiers: unknown[];
 }
 
@@ -33,6 +33,8 @@ type DebugApi = {
   ownDead(): boolean;
   projectileCount(): number;
   teamXp(): number;
+  gold(): number;
+  slots(): (string | null)[];
   send(type: string, message: unknown): void;
 };
 
@@ -54,6 +56,8 @@ export const screenPos = (page: Page, x: number, y: number): Promise<Vec2 | null
 export const ownDead = (page: Page): Promise<boolean> => page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.ownDead() ?? false);
 export const projectileCount = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.projectileCount() ?? 0);
 export const teamXp = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.teamXp() ?? 0);
+export const gold = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.gold() ?? 0);
+export const slots = (page: Page): Promise<(string | null)[]> => page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.slots() ?? []);
 export const debugSend = (page: Page, type: string, message: unknown = {}): Promise<void> =>
   page.evaluate(([t, m]) => (window as unknown as { __debug?: DebugApi }).__debug?.send(t, m), [type, message] as const);
 

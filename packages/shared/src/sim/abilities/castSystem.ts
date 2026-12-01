@@ -3,12 +3,19 @@ import { evaluateScalar } from '../../data/scalar';
 import { Facing, Mana, Position } from '../components/core';
 import type { SimContext, System } from '../context';
 import { isActive } from '../combat/life';
-import { createEffectContext, unitLevel } from '../effects/context';
+import { createEffectContext, unitLevel, type EffectContext } from '../effects/context';
 import { secondsToTicks } from '../phases';
 import type { StatKey } from '../stats/stats';
 import { AbilityCooldowns, AbilitySet, type AbilitySetData } from './abilitySet';
 import type { AbilityDef, AbilitySlot } from './types';
 import { validateCast, type CastView } from './validateCast';
+
+/** A cast resolves: its effects enqueue, `castCompleted` is emitted and `onCast` fires (its single fire point). */
+function complete(ctx: SimContext, caster: EntityId, abilityId: string, effectCtx: EffectContext): void {
+  for (const eff of ctx.data.ability(abilityId).effects) ctx.services.effects.enqueue(eff, effectCtx);
+  ctx.events.emit({ type: 'castCompleted', unit: caster, abilityId });
+  ctx.services.triggers.fire('onCast', caster, caster, effectCtx, {});
+}
 
 /**
  * Phase `casting` (abilities.md): validates the pending cast, pays mana, starts the cooldown
@@ -70,8 +77,7 @@ export function createCastSystem(): System {
       set.casting = { slot, abilityId: ability.id, endsAt: ctx.tick + castTicks, ctx: effectCtx };
       return;
     }
-    for (const eff of ability.effects) ctx.services.effects.enqueue(eff, effectCtx);
-    ctx.events.emit({ type: 'castCompleted', unit: e, abilityId: ability.id });
+    complete(ctx, e, ability.id, effectCtx);
   };
 
   return {
@@ -83,9 +89,9 @@ export function createCastSystem(): System {
         if (set.casting) {
           if (!isActive(world, e)) set.casting = null;
           else if (ctx.tick >= set.casting.endsAt) {
-            for (const eff of ctx.data.ability(set.casting.abilityId).effects) ctx.services.effects.enqueue(eff, set.casting.ctx);
-            ctx.events.emit({ type: 'castCompleted', unit: e, abilityId: set.casting.abilityId });
+            const done = set.casting;
             set.casting = null;
+            complete(ctx, e, done.abilityId, done.ctx);
           }
         }
         const req = set.pending;

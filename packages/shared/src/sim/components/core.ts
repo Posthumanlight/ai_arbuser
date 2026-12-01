@@ -1,4 +1,5 @@
 import { defineComponent, type EntityId } from '../../ecs';
+import type { EffectContext } from '../effects/context';
 import type { ZoneId } from '../../data/maps/types';
 import type { Vec2 } from '../../math/vec2';
 import type { PlayerId } from '../intents/types';
@@ -51,7 +52,8 @@ export const Health = defineComponent<{ hp: number }>('health', { sync: { fields
 /** Current mana; only units with maxMana > 0 have it. */
 export const Mana = defineComponent<{ mp: number }>('mana', { sync: { fields: { mp: 'u32' } } });
 /** Marked by DamageService at 0 hp; DeathSystem (phase death) turns it into death. `killer` gets the credit. */
-export const Dying = defineComponent<{ killer: EntityId | null }>('dying');
+/** Set by DamageService on the lethal hit: `cause` is that hit's context (onKill trace). */
+export const Dying = defineComponent<{ killer: EntityId | null; cause?: EffectContext }>('dying');
 /** A dead hero waiting to respawn (creeps are destroyed instead). Synced: clients hide the unit and show the countdown. */
 export const Dead = defineComponent<{ respawnAt: number }>('dead', { sync: { fields: { respawnAt: 'u32' } } });
 /** Active stat modifiers (items, statuses, scaling, debug). Written only through StatService. */
