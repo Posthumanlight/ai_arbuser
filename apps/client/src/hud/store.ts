@@ -40,6 +40,8 @@ export interface HudStore {
   readonly toast: Signal<string | null>;
   /** The last `lobby:state` (null before one arrived, and in a sandbox). */
   readonly lobby: Signal<LobbyState | null>;
+  /** The hero I last picked in the lobby (shown as mine until my slot reports its hero), or null. */
+  readonly heroPick: Signal<string | null>;
   /** The match HUD model (phase, round, countdown, standings, placings). */
   readonly match: Signal<MatchView>;
   refresh(mirror: HudMirror, sessionId: string): void;
@@ -55,6 +57,7 @@ export function createHudStore(): HudStore {
     selectedSlot: signal<number | null>(null),
     toast: signal<string | null>(null),
     lobby: signal<LobbyState | null>(null),
+    heroPick: signal<string | null>(null),
     match: signal<MatchView>(matchView(EMPTY_MIRROR, '', [], 0)),
     refresh(mirror, sessionId) {
       const next = hudSnapshot(mirror, sessionId);

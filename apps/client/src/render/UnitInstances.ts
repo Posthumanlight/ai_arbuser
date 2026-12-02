@@ -144,12 +144,6 @@ export class UnitInstances {
     this.writeOpacity(slot, 1);
   }
 
-  /** Re-tints the body for a visual id (e.g. the `visual` component arrived after the unit). */
-  setVisual(id: string, visualId: string | undefined): void {
-    const slot = this.slots.get(id);
-    if (slot !== undefined) this.meshes[BODY]!.setColorAt(slot, this.tint.setHex(unitLook(visualId).body));
-  }
-
   /** Body opacity in [0, 1] (UNTARGETABLE_OPACITY while untargetable); the ring stays solid. */
   setOpacity(id: string, opacity: number): void {
     const slot = this.slots.get(id);

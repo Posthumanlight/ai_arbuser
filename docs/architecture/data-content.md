@@ -112,7 +112,7 @@ The client uses the same registry for tooltips, ranges and aim indicators, so it
 ## Adding content (recipes)
 
 **New hero:**
-0. A hero is a `UnitDef` with `selectable: true` (registry check: kind `hero`); `registry.heroes()` lists them in data order for hero select. `UNIT_DEFS` includes `HERO_DEFS`.
+0. A hero is a `UnitDef` with `selectable: true` and a display `name` (registry checks: kind `hero`, a non-blank name; the lobby hero picker shows it); `registry.heroes()` lists them in data order for hero select. `UNIT_DEFS` includes `HERO_DEFS`.
 1. Create `data/heroes/<hero>.ts`: the hero def (base stats, growth, attack type, `abilities` per castable slot, `passives`: its permanent passive statuses) plus its abilities and statuses. `spawnUnit` applies the passives (trace root `passive:<unit id>`); being permanent, they survive death and revive.
 2. Add the hero to `heroes/index.ts`, and its abilities and statuses to `ABILITY_DEFS` / `STATUS_DEFS` (M7 example: `data/heroes/innae.ts`, scenarios in `innae.scenario.test.ts`).
 3. Add a visual: a GLB with provenance ([rendering-animation](systems/rendering-animation.md)) or a procedural recipe.

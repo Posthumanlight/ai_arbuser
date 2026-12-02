@@ -42,8 +42,6 @@ describe('UnitInstances', () => {
     expect(bodyColor(scene, u.slotOf('dummy'))).toBe(UNIT_LOOKS['placeholder.unit']!.body);
     expect(bodyColor(scene, u.slotOf('odd'))).toBe(DEFAULT_LOOK.body);
     expect(UNIT_LOOKS['placeholder.innae']!.body).not.toBe(UNIT_LOOKS['placeholder.unit']!.body);
-    u.setVisual('dummy', 'placeholder.innae'); // a visual that changes later (late-arriving component)
-    expect(bodyColor(scene, u.slotOf('dummy'))).toBe(UNIT_LOOKS['placeholder.innae']!.body);
     u.dispose();
   });
 

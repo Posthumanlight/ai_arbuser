@@ -26,7 +26,7 @@ export function LobbyScreen({ view, pick, hero, start }: LobbyScreenProps) {
       data-testid="lobby"
       style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '16px', padding: `${safe.top(12)} ${safe.right(12)} ${safe.bottom(12)} ${safe.left(12)}`, background: 'rgba(10,12,20,0.88)', color: HUD_TEXT, font: HUD_FONT, zIndex: 50 }}
     >
-      <strong style={{ fontSize: '22px' }}>Pick a team slot</strong>
+      <strong style={{ fontSize: '22px' }}>Pick a team slot and a hero</strong>
       <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
         {view.teams.map((t, i) => (
           <div key={t.team} data-testid={`lobby-team-${t.team}`} style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px', minWidth: '140px', background: HUD_PANEL_BG, border: HUD_BORDER, borderRadius: '10px' }}>

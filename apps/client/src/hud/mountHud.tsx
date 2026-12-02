@@ -5,6 +5,7 @@ import { ShopPanel } from './shop/ShopPanel';
 import { LobbyScreen } from './lobby/LobbyScreen';
 import { lobbyView } from './lobby/lobbyModel';
 import { MatchHud } from './match/MatchHud';
+import { ABILITY_CLUSTER_TOP_PX } from './abilities/abilityBar';
 import type { HudStore } from './store';
 import { HUD_ACCENT, HUD_BORDER, HUD_FONT, HUD_PANEL_BG, HUD_TEXT, HUD_TOUCH_PX, safe } from './theme';
 
@@ -14,6 +15,8 @@ export interface HudActions {
   sell(slot: number): void;
   /** Lobby: take a team slot. */
   pick(slot: number): void;
+  /** Lobby: choose a hero (`lobby:hero`). */
+  hero(heroId: string): void;
   /** Lobby: the host starts the match. */
   start(): void;
   /** My session id (lobby: which slot is mine). */
@@ -21,8 +24,8 @@ export interface HudActions {
 }
 
 const TOAST_MS = 2000;
-/** Q button (64 px) + its 24 px margin + a gap: the shop button sits right above it. */
-const ABOVE_Q_PX = 24 + 64 + 16;
+/** The shop button sits right above the ability button arc, with a gap. */
+const ABOVE_ABILITIES_PX = ABILITY_CLUSTER_TOP_PX + 12;
 
 function ShopButton({ store }: { store: HudStore }) {
   return (
@@ -33,7 +36,7 @@ function ShopButton({ store }: { store: HudStore }) {
       style={{
         position: 'fixed',
         right: safe.right(24),
-        bottom: safe.bottom(ABOVE_Q_PX),
+        bottom: safe.bottom(ABOVE_ABILITIES_PX),
         minWidth: '64px',
         height: `${HUD_TOUCH_PX}px`,
         padding: '0 10px',
@@ -81,8 +84,12 @@ function Hud({ store, actions }: { store: HudStore; actions: HudActions }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  const lobby = lobbyView(store.lobby.value, actions.me());
-  if (lobby.open) return <LobbyScreen view={lobby} pick={actions.pick} start={actions.start} />;
+  const lobby = lobbyView(store.lobby.value, actions.me(), store.heroPick.value);
+  const hero = (heroId: string): void => {
+    store.heroPick.value = heroId;
+    actions.hero(heroId);
+  };
+  if (lobby.open) return <LobbyScreen view={lobby} pick={actions.pick} hero={hero} start={actions.start} />;
   return (
     <>
       <MatchHud view={store.match.value} />

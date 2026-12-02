@@ -11,6 +11,7 @@ import {
   SERVER_MSG,
   TICK_RATE,
   SYNCED_COMPONENTS,
+  CASTABLE_SLOTS,
   evaluateScalar,
   slotField,
   type AbilityCooldownsData,
@@ -27,10 +28,9 @@ import { StatControls } from './debug/StatControls';
 import { StatPanel } from './debug/StatPanel';
 import { TrafficMeter } from './debug/trafficMeter';
 import { attachMoveControls } from './input/moveControls';
-import { aimAssistDir } from './input/aimAssist';
 import { pickUnit } from './input/pickUnit';
-import { AbilityButton } from './hud/AbilityButton';
-import { cooldownFraction } from './hud/cooldown';
+import { AbilityBar } from './hud/abilities/abilityBar';
+import { slotView } from './hud/abilities/slotModel';
 import { RespawnBanner } from './hud/RespawnBanner';
 import { mountHud } from './hud/mountHud';
 import { createHudStore } from './hud/store';
@@ -40,7 +40,7 @@ import { matchView } from './hud/match/matchModel';
 import { AimIndicator } from './render/AimIndicator';
 import { ProjectileInstances } from './render/ProjectileInstances';
 import { CastSender } from './net/CastSender';
-import { createMirrorTargetEnv } from './net/mirrorTargetEnv';
+import { createMirrorTargetEnv, mirrorTargetable } from './net/mirrorTargetEnv';
 import { bindMirror } from './net/bindMirror';
 import { createClientEnv } from './net/clientEnv';
 import { joinMatch } from './net/NetClient';
@@ -52,7 +52,7 @@ import { createScene } from './render/createScene';
 import { simToWorld } from './render/coords';
 import { barFill } from './render/barMath';
 import { ResourceBars } from './render/ResourceBars';
-import { UnitInstances, type UnitStyle } from './render/UnitInstances';
+import { UNTARGETABLE_OPACITY, UnitInstances, type UnitStyle } from './render/UnitInstances';
 
 const INTERP_DELAY_MS = 100;
 const MAX_DPR = 2;
@@ -78,6 +78,8 @@ declare global {
       units(): { id: string; defId: string; team: string; hp: number; x: number; y: number }[];
       /** Own Q slot cooldown from the synced `abilityCooldowns` (readyAt/startedAt ticks) and the mirror tick; null before the hero exists. */
       qCooldown(): { readyAt: number; startedAt: number; tick: number } | null;
+      /** The ability bar model per castable slot (id, lock, cooldown fraction, aim kind), as the buttons show it. */
+      abilitySlots(): { slot: string; id: string | null; locked: boolean; cooldownFrac: number; kind: string }[];
       /** Client pixel position of a sim point (for driving clicks in e2e), null if off-camera. */
       screenPos(x: number, y: number): Vec2 | null;
       ownDead(): boolean;
@@ -148,11 +150,9 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   let debugSend: ((type: string, message: unknown) => void) | null = null;
   const targetEnv = createMirrorTargetEnv(mirror, map);
   const ownTeam = (): string => (mirror.ownEntity(sessionId)?.components.team as { team?: string } | undefined)?.team ?? 'team1';
-  /** The own hero's Q ability def (from the synced cooldown view), for range and cost. */
-  const ownQ = (): AbilityDef | undefined => {
-    const view = mirror.ownEntity(sessionId)?.components.abilityCooldowns as Partial<AbilityCooldownsData> | undefined;
-    return ABILITY_DEFS.find((a) => a.id === view?.[slotField('Q', 'Id')]);
-  };
+  const ownCooldowns = (): Partial<AbilityCooldownsData> | undefined => mirror.ownEntity(sessionId)?.components.abilityCooldowns as Partial<AbilityCooldownsData> | undefined;
+  const abilityById = (id: string): AbilityDef | undefined => ABILITY_DEFS.find((a) => a.id === id);
+  const teamLevel = (): number => (ownProgress() as { level?: number } | undefined)?.level ?? 1;
   /** The rendered (predicted) own hero, for casting from where the player sees it. */
   const ownHero = (): { self: number; team: TeamId; zone: ZoneId; x: number; y: number; facing: number } | null => {
     const own = mirror.ownEntity(sessionId);
@@ -160,15 +160,32 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     if (!own || !p) return null;
     return { self: own.eid, team: ownTeam() as TeamId, zone: ((own.components.zone as { zone?: ZoneId } | undefined)?.zone ?? 'arena') as ZoneId, x: p.x, y: p.y, facing: prediction?.ownFacing() ?? 0 };
   };
-  const castQ = (dir: Vec2): void => {
-    const hero = ownHero();
-    const q = ownQ();
-    if (!hero || !q) return;
-    const range = evaluateScalar(q.range, 1, () => 0);
-    castSender?.cast('Q', hero.x + dir.x * range, hero.y + dir.y * range);
-  };
 
-  // Desktop: right-click move / attack, A + click attack-move, Q at the cursor. Mobile: joystick, tap-to-focus.
+  // The ability bar: one touch button per castable slot (arc, bottom-right), aim per targeting kind, the
+  // ground aim feedback, and the desktop Q/W/E/R smart-cast keys (wired below by moveControls).
+  const aim = new AimIndicator(scene);
+  const abilityBar = new AbilityBar(
+    container,
+    {
+      hero: ownHero,
+      cooldowns: ownCooldowns,
+      ability: abilityById,
+      level: teamLevel,
+      tick: () => mirror.tick,
+      alive: () => mirror.ownEntity(sessionId)?.components.dead === undefined,
+      affordable: (def) => {
+        if (!def.cost) return true;
+        const cost = evaluateScalar(def.cost.amount, teamLevel(), () => 0);
+        const res = mirror.ownEntity(sessionId)?.components.heroResource as { id?: string; cur?: number } | undefined;
+        return cost <= 0 || (res?.id === def.cost.resource && (res.cur ?? 0) >= cost);
+      },
+    },
+    targetEnv,
+    aim,
+    (slot, x, y) => castSender?.cast(slot, x, y),
+  );
+
+  // Desktop: right-click move / attack, A + click attack-move, Q/W/E/R at the cursor. Mobile: joystick, tap-to-focus.
   attachMoveControls(
     renderer.domElement,
     () => rig.camera,
@@ -184,32 +201,9 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
         const id = pickUnit(mirror, at, ownTeam());
         return id === null ? null : Number(id);
       },
-      cast: (slot, at) => castSender?.cast(slot, at.x, at.y),
+      cast: (slot, at) => abilityBar.castKey(slot, at),
     },
   );
-
-  // Aim feedback while dragging the Q button: drawn each frame from the rendered hero.
-  const aim = new AimIndicator(scene);
-  let aimDir: Vec2 | null = null;
-  let aimCancel = false;
-  const aimHook = (dir: Vec2 | null, cancel: boolean): void => {
-    aimDir = dir;
-    aimCancel = cancel;
-  };
-
-  // Touch-first Q button: drag to aim, release to cast, back over the button to cancel, tap to quick-cast.
-  const assist: Vec2 = { x: 0, y: 0 };
-  const abilityButton = new AbilityButton(container, 'Q', {
-    onAim: (dir, cancel) => aimHook(dir, cancel),
-    onCast: (dir) => castQ(dir),
-    onQuickCast: () => {
-      const hero = ownHero();
-      const q = ownQ();
-      if (!hero || !q) return;
-      aimAssistDir(targetEnv, hero, evaluateScalar(q.range, 1, () => 0), assist);
-      castQ(assist);
-    },
-  });
   const projectiles = new ProjectileInstances(scene, 32);
   const respawnBanner = new RespawnBanner(container);
 
@@ -223,6 +217,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     buy: (itemId) => gameSend?.(GAME_MSG.buy, { itemId }),
     sell: (slot) => gameSend?.(GAME_MSG.sell, { slot }),
     pick: (slot) => gameSend?.(LOBBY_MSG.pick, { slot }),
+    hero: (heroId) => gameSend?.(LOBBY_MSG.hero, { heroId }),
     start: () => gameSend?.(LOBBY_MSG.start, {}),
     me: () => sessionId,
   });
@@ -245,6 +240,14 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
       qCooldown: () => {
         const cd = mirror.ownEntity(sessionId)?.components.abilityCooldowns as Partial<AbilityCooldownsData> | undefined;
         return cd ? { readyAt: cd[slotField('Q', 'ReadyAt')] ?? 0, startedAt: cd[slotField('Q', 'StartedAt')] ?? 0, tick: mirror.tick } : null;
+      },
+      abilitySlots: () => {
+        const cd = ownCooldowns();
+        return CASTABLE_SLOTS.map((slot) => {
+          const id = cd?.[slotField(slot, 'Id')];
+          const v = slotView(cd, slot, mirror.tick, teamLevel(), id ? abilityById(id) : undefined);
+          return { slot, id: v.id, locked: v.locked, cooldownFrac: v.cooldownFrac, kind: v.kind };
+        });
       },
       ownHealth: () => {
         const c = mirror.ownEntity(sessionId)?.components;
@@ -320,7 +323,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
       if (!me || !isUnitEntity(me)) continue; // the match singleton is not drawn
       const style = styleOf(id, ownTeam);
       styles.set(id, style);
-      units.add(id, style);
+      units.add(id, style, (me.components.visual as { visualId?: string } | undefined)?.visualId);
       bars.add(id, style, me.components.heroResource !== undefined);
     }
     pendingAdds.length = 0;
@@ -399,20 +402,10 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     bars.set(id, x, y, barFill(hp, max?.maxHp), barFill(res?.cur, res?.max));
   };
 
-  /** Q button state (cooldown sweep, resource cost if any), the aim line and the respawn countdown, from the mirror. */
+  /** Ability buttons (lock, cooldown sweep, resource cost if any), the aim feedback and the respawn countdown, from the mirror. */
   const updateHud = (): void => {
-    const own = mirror.ownEntity(sessionId);
-    const c = own?.components;
-    const q = ownQ();
-    const cd = c?.abilityCooldowns as Partial<AbilityCooldownsData> | undefined;
-    const level = (ownProgress() as { level?: number } | undefined)?.level ?? 1;
-    const res = c?.heroResource as { id?: string; cur?: number } | undefined;
-    const cost = q?.cost ? evaluateScalar(q.cost.amount, level, () => 0) : 0;
-    const affordable = !q?.cost || cost <= 0 || (res?.id === q.cost.resource && (res.cur ?? 0) >= cost);
-    abilityButton.setState(cooldownFraction(cd?.[slotField('Q', 'ReadyAt')] ?? 0, cd?.[slotField('Q', 'StartedAt')] ?? 0, mirror.tick), affordable && c?.dead === undefined);
-    const hero = ownHero();
-    if (aimDir && hero && q) aim.show(hero.x, hero.y, aimDir.x, aimDir.y, evaluateScalar(q.range, level, () => 0), aimCancel);
-    else aim.hide();
+    const c = mirror.ownEntity(sessionId)?.components;
+    abilityBar.update();
     const dead = c?.dead as { respawnAt?: number } | undefined;
     // Sandbox: a 5 s respawn countdown. A match revives at Prep (the match HUD says so).
     respawnBanner.update(sandbox && dead?.respawnAt !== undefined ? (dead.respawnAt - mirror.tick) / TICK_RATE : null);
@@ -441,6 +434,8 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
         bars.hide(id);
         continue;
       }
+      // Untargetable (synced ccFlags, e.g. Innae's R) renders see-through; a per-instance attribute, no extra draw call.
+      units.setOpacity(id, mirrorTargetable(me.components) ? 1 : UNTARGETABLE_OPACITY);
       if (id === predictedId && prediction) {
         const p = prediction.ownPose();
         if (p) {
