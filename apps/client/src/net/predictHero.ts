@@ -11,6 +11,7 @@ import {
   planPath,
   readMoveFrame,
   steerToPoint,
+  type DashViewData,
   type MoveFrameTrack,
   type MoveInputLike,
   type MovementEnv,
@@ -19,6 +20,7 @@ import {
   type Vec2,
   type ZoneId,
 } from '@arena/shared';
+import { predictDashTick, type DashTrack } from './predictDash';
 
 /** Same capacity as the server's SteeringSystem neighbour buffer. */
 const NEIGHBOUR_CAPACITY = 64;
@@ -45,8 +47,8 @@ export interface HeroControl extends MoveFrameTrack, ProgressTrack {
   attackMoving: boolean;
 }
 
-/** The predicted own hero (the SimReconciler world): pose + control + the unit's static facts. */
-export interface PredictedHero extends HeroControl {
+/** The predicted own hero (the SimReconciler world): pose + control + dash tracking + the unit's static facts. */
+export interface PredictedHero extends HeroControl, DashTrack {
   x: number;
   y: number;
   facing: number;
@@ -66,7 +68,7 @@ export function createHeroControl(): HeroControl {
 }
 
 export function createPredictedHero(): PredictedHero {
-  return { ...createHeroControl(), x: 0, y: 0, facing: 0, self: -1, zone: 'arena', radius: 0, speed: 0, attackRange: 0, dead: false };
+  return { ...createHeroControl(), x: 0, y: 0, facing: 0, self: -1, zone: 'arena', radius: 0, speed: 0, attackRange: 0, dead: false, dashStart: -1, dashDone: false };
 }
 
 export function copyHeroControl(from: HeroControl, to: HeroControl): void {
@@ -97,8 +99,10 @@ export interface StepMemo {
  * One server tick of the own hero for one MoveInput frame — the same rules and the same shared kernel
  * as the server (InputAdapter → IntentIngest → Path/Steering/Integrate systems):
  * frame → command (`readMoveFrame`), goal update, then point/dir steering, TTC avoidance against the
- * mirrored neighbours and MOBA-style resolution (slide or stay). Not modelled (the server corrects
- * them through reconciliation): occupancy-aware path costs, crowd replans, the path budget.
+ * mirrored neighbours and MOBA-style resolution (slide or stay). A synced dash (`dashView`) takes over
+ * from steering for the ticks the server's ForcedMotionSystem moves the unit (predictDash). Not modelled
+ * (the server corrects them through reconciliation): occupancy-aware path costs, crowd replans, the path
+ * budget, the free-spot placement when phasing ends.
  */
 export class HeroStepper {
   private readonly nb = createNeighbourBuf(NEIGHBOUR_CAPACITY);
@@ -127,7 +131,11 @@ export class HeroStepper {
     this.maxNeighbourSpeed = v;
   }
 
-  step(h: PredictedHero, frame: MoveInputLike, dt: number, ctx: StepMemo): void {
+  /**
+   * One step. `dash` is the own hero's synced dash (null: none) and `serverTick` the server tick this
+   * input frame is simulated in, which places the step relative to the dash's `startTick`.
+   */
+  step(h: PredictedHero, frame: MoveInputLike, dt: number, ctx: StepMemo, dash: DashViewData | null = null, serverTick = 0): void {
     if (h.dead) {
       // The server drops a dead hero's commands and cleared its goal (DeathSystem): read frames to stay in
       // step (clickSeq), but keep no goal, so nothing resumes after respawn.
@@ -139,6 +147,10 @@ export class HeroStepper {
       return;
     }
     this.applyFrame(h, frame, ctx);
+    // A dash suspends steering (the goal is kept) and moves the hero itself, as the server's ForcedMotionSystem.
+    const d = predictDashTick(h, dash, serverTick, dt, this.env);
+    if (d === 'hold' || d === 'dash') return;
+    if (d === 'ended') this.afterDash(h);
     let dx = 0;
     let dy = 0;
     let speed = 0;
@@ -184,6 +196,18 @@ export class HeroStepper {
     h.x = this.result.x;
     h.y = this.result.y;
     if (this.result.faced) h.facing = this.result.facing;
+  }
+
+  /** The server's endForcedMotion: progress tracking resets and a kept point goal is planned from where the dash ended. */
+  private afterDash(h: PredictedHero): void {
+    h.lastDist = Infinity;
+    h.stuckTicks = 0;
+    h.path = NO_POINTS;
+    h.pathIndex = 0;
+    if (h.goal !== 'point') return;
+    const path = this.planPath(h);
+    if (path === null) h.goal = 'none';
+    else h.path = path;
   }
 
   /** The server's intent ingest for one frame. */

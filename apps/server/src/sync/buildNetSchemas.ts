@@ -1,5 +1,5 @@
 import { schema, t, type MapSchema, type Schema } from '@colyseus/schema';
-import { POS_SYNC_RANGE, type ComponentType, type WireType } from '@arena/shared';
+import { POS_SYNC_RANGE, type AbilityCooldownsData, type ComponentType, type WireType } from '@arena/shared';
 
 /** A synced component on the wire: plain fields only. */
 export type NetComponentLike = Schema & Record<string, unknown>;
@@ -18,7 +18,7 @@ export interface NetEntityLike {
   unitStats?: { maxHp: number; moveSpeed: number; attackRange: number } & Record<string, unknown>;
   dead?: { respawnAt: number } & Record<string, unknown>;
   ccFlags?: { targetable: boolean; phasing: boolean } & Record<string, unknown>;
-  abilityCooldowns?: { qId: string; qReadyAt: number; qStartedAt: number } & Record<string, unknown>;
+  abilityCooldowns?: AbilityCooldownsData & Record<string, unknown>;
   projectileView?: { radius: number } & Record<string, unknown>;
   health?: { hp: number } & Record<string, unknown>;
   heroResource?: { id: string; cur: number; max: number } & Record<string, unknown>;

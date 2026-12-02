@@ -1,5 +1,5 @@
 import type { Camera } from 'three';
-import type { AbilitySlot, Vec2 } from '@arena/shared';
+import { CASTABLE_SLOTS, type AbilitySlot, type Vec2 } from '@arena/shared';
 import type { MoveCommandSink } from '../net/MoveInputSender';
 import { Joystick, type JoystickView } from './Joystick';
 import { MouseKeyboardInput } from './MouseKeyboardInput';
@@ -18,14 +18,21 @@ export interface MoveControlsOptions {
   joystickView?: (el: HTMLElement) => JoystickView;
   /** The enemy entity under a ground point, or null (attack focus by right-click / tap). */
   pick?: (at: Vec2) => number | null;
-  /** Casts the ability in `slot` toward a ground point (desktop Q smart-cast at the cursor). */
-  cast?: (slot: AbilitySlot, at: Vec2) => void;
+  /**
+   * Casts the ability in `slot` (desktop smart-cast keys Q/W/E/R) at the cursor's ground point, or with no
+   * point (null) before the mouse has been over the canvas: the caller decides the aim per targeting kind.
+   */
+  cast?: (slot: AbilitySlot, at: Vec2 | null) => void;
 }
+
+/** Desktop smart-cast keys, one per castable slot (physical keys: `KeyQ` → Q …). The passive P has none. */
+const CAST_KEYS: ReadonlyMap<string, AbilitySlot> = new Map(CASTABLE_SLOTS.map((s) => [`Key${s}`, s]));
 
 /**
  * Wires the input devices to the command sink (controls-ux.md, M2 + M4 owner decisions):
  * - desktop: right-click the ground → move; right-click an enemy → attack it; A then left-click →
- *   attack-move (Esc or a right-click disarms); Q → cast toward the cursor. No keyboard movement.
+ *   attack-move (Esc or a right-click disarms); Q/W/E/R → smart-cast that slot at the cursor. No key ever
+ *   moves the unit (M2 owner rule: movement is right-click or joystick only).
  * - mobile: floating joystick → stick vector; a tap on an enemy → attack it. No tap-to-move.
  * Returns a detach function.
  */
@@ -61,9 +68,9 @@ export function attachMoveControls(el: HTMLElement, camera: () => Camera, sink: 
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === 'KeyA') attackMoveArmed = true;
     else if (e.code === 'Escape') attackMoveArmed = false;
-    else if (e.code === 'KeyQ') {
-      const at = mouse.cursor();
-      if (at && opts.cast) opts.cast('Q', { x: at.x, y: at.y });
+    else {
+      const slot = CAST_KEYS.get(e.code);
+      if (slot !== undefined) opts.cast?.(slot, mouse.cursor());
     }
   };
   const keys: EventTarget | undefined = typeof window === 'undefined' ? undefined : window;

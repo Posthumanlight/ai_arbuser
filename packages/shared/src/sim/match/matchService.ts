@@ -11,6 +11,15 @@ import { createEndPhase, createPvpPhase } from './phases/pvpEnd';
 import { createWavePhase } from './phases/wave';
 
 
+/** One player of a roster: the hero they picked (omitted: the default hero). */
+export interface RosterEntry {
+  readonly player: PlayerId;
+  readonly heroId?: string;
+}
+
+/** Lobby result: each team's players in slot order. */
+export type MatchRosters = Partial<Record<HeroTeamId, readonly RosterEntry[]>>;
+
 /**
  * The match director's state and transitions (match-director.md). Phases are global; handlers live in
  * `phases/` (State pattern). `MatchDirectorSystem` only calls `tick` each tick.
@@ -60,10 +69,10 @@ export class MatchService {
   }
 
   /**
-   * Starts the match (lobby → prep, round 1): each player's hero spawns in its team's arena, and teams with
+   * Starts the match (lobby → prep, round 1): each player's hero (their pick, else the default) spawns in its team's arena, and teams with
    * players become active.
    */
-  begin(ctx: SimContext, rosters: Partial<Record<HeroTeamId, readonly PlayerId[]>>, heroDefId: string): Map<PlayerId, EntityId> {
+  begin(ctx: SimContext, rosters: MatchRosters, defaultHeroId: string): Map<PlayerId, EntityId> {
     const spawn = this.spawnFn();
     if (this.state().phase !== 'lobby') throw new Error(`startMatch: the match is already ${this.state().phase}`);
     if (ctx.data.rounds().length === 0) throw new Error('startMatch: the registry has no rounds');
@@ -75,7 +84,10 @@ export class MatchService {
       if (players.length > TEAM_SIZE) throw new Error(`startMatch: ${team} has ${players.length} players (max ${TEAM_SIZE})`);
       const zone = ctx.data.map().zones.find((z) => z.id === teamArena(team));
       if (!zone || zone.spawnPoints.length < TEAM_SIZE) throw new Error(`startMatch: the map has no arena with ${TEAM_SIZE} spawn points for ${team}`);
-      players.forEach((player, i) => heroes.set(player, spawn(heroDefId, { at: zone.spawnPoints[i]!, zone: zone.id, team, owner: player })));
+      players.forEach(({ player, heroId = defaultHeroId }, i) => {
+        if (!ctx.data.heroes().some((h) => h.id === heroId)) throw new Error(`startMatch: '${heroId}' is not a selectable hero`);
+        heroes.set(player, spawn(heroId, { at: zone.spawnPoints[i]!, zone: zone.id, team, owner: player }));
+      });
       this.active.push(team);
     }
     this.transition(ctx, 'prep');

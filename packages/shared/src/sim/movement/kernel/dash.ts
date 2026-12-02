@@ -13,7 +13,7 @@ export function createDashStep(): DashStep {
 }
 
 /** Below this distance the dash counts as arrived (and a zero-length dash ends at once). */
-const ARRIVE_EPS = 1e-9;
+export const DASH_ARRIVE_EPS = 1e-9;
 
 /** Fraction in [0, 1] of the move (mx, my) a disc can travel before touching circle (cx, cy, reach); 1 when free. */
 function sweepObstacle(x: number, y: number, mx: number, my: number, cx: number, cy: number, reach: number): number {
@@ -78,7 +78,7 @@ export function stepDash(
   const dx = toX - x;
   const dy = toY - y;
   const dist = Math.hypot(dx, dy);
-  if (!(dist > ARRIVE_EPS)) {
+  if (!(dist > DASH_ARRIVE_EPS)) {
     out.x = x;
     out.y = y;
     out.done = true;

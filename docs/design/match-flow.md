@@ -32,7 +32,7 @@ stateDiagram-v2
 | Phase | Duration (*draft*) | What happens |
 |---|---|---|
 | Waiting | until 12 players, or the host starts | Lobby and room code. Quick match fills teams of 3 in join order and keeps a party together; a private room lets players pick a team slot (*my call*). |
-| HeroSelect | 20 s | Each player picks a hero. No restrictions: duplicates are allowed, within a team too. Unpicked players get a random hero. |
+| HeroSelect | 20 s | Each player picks a hero in the lobby (`lobby:hero`, any time before the start). No restrictions: duplicates are allowed, within a team too. As built (M7): a player who picks none gets the default hero (the placeholder), and a pick after the start is ignored; there is no separate timer yet. |
 | Prep | 15 s (5 s if everyone is ready) | Shop open. Dead heroes revive at full HP in their team's arena. |
 | Wave | until every team is done, at most **90 s** (boss rounds **150 s**) | Each team fights its own wave, which spawns in **chunks** ([enemies.md](enemies.md#waves-in-chunks)). A team is done when it clears the wave, wipes, or the timer runs out. |
 | PvP | ~2 × 55 s | **Team fights:** the 4 teams are paired at random into 2 fights of 3v3, played one after the other (see [duels.md](duels.md)) |

@@ -22,7 +22,7 @@ const P = (s: string) => s as PlayerId;
 
 function rig(rounds: RoundDef[]): { t: TestWorld; heroes: Map<PlayerId, EntityId>; evs: SimEvent[] } {
   const t = createTestWorld({ mode: 'match', map: MATCH_MAP, rounds, combat: false, units: [BOSS_PLACEHOLDER_UNIT] });
-  const heroes = t.sim.startMatch({ team1: [P('a1'), P('a2')], team2: [P('b1')] });
+  const heroes = t.sim.startMatch({ team1: [{ player: P('a1') }, { player: P('a2') }], team2: [{ player: P('b1') }] });
   t.sim.services.match.skipPhase();
   const evs: SimEvent[] = [];
   for (let i = 0; i < 40; i++) evs.push(...t.sim.step(t.drain()).events);

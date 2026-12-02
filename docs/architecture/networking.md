@@ -46,7 +46,7 @@ class MatchRoom extends Room<MatchState> {
 ### Gameplay messages (client → server)
 | Type | Payload | Notes |
 |---|---|---|
-| `cast` | `{ slot, x, y }` | Cast the ability in `slot` toward the sim point. Parsed by hand (`parseCast`: known slot, finite coordinates within ±1000); invalid → dropped and counted, sender stays connected. Queued into the next tick's inbox after the movement frames. Not predicted |
+| `cast` | `{ slot, x, y }` | Cast the ability in `slot` toward the sim point. Parsed by hand (`parseCast`: a castable slot Q/W/E/R, never the passive P; finite coordinates within ±1000); invalid → dropped and counted, sender stays connected. Queued into the next tick's inbox after the movement frames. Not predicted |
 | `buy` | `{ itemId }` | Buy an item (recipes consume owned components). `parseBuy`: a known catalog id of at most 64 chars, else dropped and counted. Shop rules (open, gold, slots) are the sim's (`ShopSystem`). Queued with casts in one ordered command queue, at most `MAX_COMMANDS_PER_TICK` (4) message commands per client per tick (extras dropped and counted). Accepted while dead. Not predicted |
 | `sell` | `{ slot }` | Sell the item in an inventory slot (refund floor(cost × 0.6) via `RewardService`). `parseSell`: an integer slot index, else dropped and counted |
 
@@ -101,14 +101,17 @@ export const AbilitySet = defineComponent<AbilitySetData>('abilities', {
   - a sandbox room: everything
   - no hero yet (lobby): only the zone-less ones
 
+Join options: `joinOptions(sandbox, hero?)`. Matchmaking filters on `sandbox` only, so `hero` (sandbox rooms: the hero to play, dev URL `?hero=`) never splits rooms; an unknown or malformed `hero` plays the default hero and never rejects the join.
+
 Lobby messages (client → server, hand-parsed):
 - `lobby:pick { slot }`: slot 0..11, team = floor(slot / 3)
+- `lobby:hero { heroId }`: choose a hero (any id in `registry.heroes()`; duplicates allowed; default `DEFAULT_HERO_ID`). Only while the lobby waits: later ones are ignored. An unknown id or a malformed payload is dropped and counted (`droppedMessages`), the sender stays connected.
 - `lobby:start {}`: host only
 
-Server → all: `lobby:state { slots, host, phase }` on every change; slots hold session ids, '' = free. The match also starts by itself when all 12 slots are taken. Dev: `debug:skipPhase`.
+Server → all: `lobby:state { slots, heroes, host, phase }` on every change; slots hold session ids, '' = free; `heroes` is the hero id per slot ('' = free). The match also starts by itself when all 12 slots are taken. Dev: `debug:skipPhase`.
 
 ### Synced components (M3–M5)
-`position`, `facing`, `collider`, `zone`, `owner`, `unitKind`, `visual`, `team`, plus `unitStats` (`maxHp` u32, `moveSpeed` f32), `health` (`hp` u32), `heroResource` (`id` str, `cur` u16, `max` u16; only heroes that declare one, ADR 0014) and `teamProgress` (`xp`, `level`, `xpToNext` u32, on the match singleton only). M4 adds `unitStats.attackRange` (f32), `dead` (`respawnAt` u32), `abilityCooldowns` (`qId`, `qReadyAt`, `qStartedAt`) and `projectileView` (`radius` f32, projectiles only). M5 adds `wallet` (`gold` u32, heroes) and `inventory` (`s0`..`s5` strings, '' = empty; the registry checks `ECONOMY.inventorySlots` fits). M7 adds `ccFlags` (`targetable`, `phasing` bool, every unit): the client's `mirrorTargetEnv` (target assist, `pickUnit`, the predicted attack target) and `clientEnv` (prediction collision) read it, so they follow the server's `canInteract` and phasing rules. Statuses themselves are not synced yet. The list lives in `sim/components/synced.ts`. Clients treat an entity as a unit only when it has a `unitKind` (projectiles and the match singleton have none).
+`position`, `facing`, `collider`, `zone`, `owner`, `unitKind`, `visual`, `team`, plus `unitStats` (`maxHp` u32, `moveSpeed` f32), `health` (`hp` u32), `heroResource` (`id` str, `cur` u16, `max` u16; only heroes that declare one, ADR 0014) and `teamProgress` (`xp`, `level`, `xpToNext` u32, on the match singleton only). M4 adds `unitStats.attackRange` (f32), `dead` (`respawnAt` u32), `abilityCooldowns` (`qId`, `qReadyAt`, `qStartedAt`; M7 extends it to every slot, `pId`/`wId`/`eId`/`rId` and their `...ReadyAt`/`...StartedAt`, generated from `ABILITY_SLOTS`; the `cast` message accepts any slot) and `projectileView` (`radius` f32, projectiles only). M5 adds `wallet` (`gold` u32, heroes) and `inventory` (`s0`..`s5` strings, '' = empty; the registry checks `ECONOMY.inventorySlots` fits). M7 adds `dashView` (`toX`, `toY`, `speed` f32, `startTick` u32; only while a unit dashes) and `ccFlags` (`targetable`, `phasing` bool, every unit; a dashing unit is phasing): the client's `mirrorTargetEnv` (target assist, `pickUnit`, the predicted attack target) and `clientEnv` (prediction collision) read it, so they follow the server's `canInteract` and phasing rules. Statuses themselves are not synced yet. The list lives in `sim/components/synced.ts`. Clients treat an entity as a unit only when it has a `unitKind` (projectiles and the match singleton have none).
 
 ### Adapter responsibilities
 1. **At startup:** iterate the registered components that have `sync`, and build one Schema class per component plus `NetEntity` (a map of optional component children) and `MatchState { entities: MapSchema<NetEntity>; players: MapSchema<PlayerInfo>; match: MatchInfo }`. If runtime Schema creation isn't supported, generate the Schema source from the specs at build time (same specs, so still DRY).
@@ -132,7 +135,7 @@ Each tick, `EventRelay` keeps only client-relevant `SimEvent`s (casts, attacks, 
 2. `Prediction` (`apps/client/src/net/Prediction.ts`) uses the SDK's **`SimReconciler`** to predict each sent frame at the hero's **synced `unitStats.moveSpeed`** (haste, slow and level included; no local movement until it arrives), with the avoidance reach bound from the fastest synced `moveSpeed`, using the **shared movement kernel** (`predictHero.ts`, `clientEnv.ts`: steering, avoidance and collision against mirrored neighbours and the shared `NavGrid`). The stick is `Math.fround`-rounded so client and server read the same value.
 3. The server acks the number of inputs consumed, carried with each patch. On each patch the reconciler resets the hero to the server state, drops acknowledged inputs and **replays** the pending ones.
 4. Small errors are blended out; large errors snap. The rendered position is the predicted pose.
-5. Server-forced motion (dash, knockback, stun) wins: while the synced hero has `ForcedMotion`, or `canMove` is false, prediction pauses. *(Forced motion is not built yet.)*
+5. Server-forced motion (dash, knockback, stun) wins: while the synced hero has forced motion, or `canMove` is false, prediction pauses. **As built (M7):** a dash syncs `dashView { toX, toY, speed (f32), startTick (u32) }` while it lasts (the server-only `ForcedMotion` holds the cast context). The client can step it with the same pure `stepDash` kernel (exported from `@arena/shared`) from `startTick` on, against the mirrored pillars and zone, instead of pausing (the predictor follows it in a later M7 task).
 
 Controls: desktop is right-click only (no keyboard movement); mobile is the floating joystick only (no tap-to-move). See [controls-ux](../design/controls-ux.md).
 

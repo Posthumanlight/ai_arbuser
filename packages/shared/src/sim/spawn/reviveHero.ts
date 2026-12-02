@@ -2,6 +2,7 @@ import type { EntityId, World } from '../../ecs';
 import { Collider, Dead, Health, Motion, Position, Zone } from '../components/core';
 import type { SimContext } from '../context';
 import type { MovementEnv } from '../movement/kernel';
+import { endForcedMotion } from '../movement/forcedMotion';
 import { findFreeSpot } from './findFreeSpot';
 
 /**
@@ -24,6 +25,7 @@ export function reviveHero(world: World, ctx: SimContext, env: MovementEnv, e: E
     m.vx = 0;
     m.vy = 0;
   }
+  endForcedMotion(world, e, ctx.tick); // a relocated unit never keeps a dash that started elsewhere (its goal is already cleared)
   world.getOrThrow(e, Health).hp = ctx.services.stats.get(e, 'maxHp');
   ctx.services.resources.reset(e);
   ctx.events.emit({ type: 'unitRespawned', unit: e });

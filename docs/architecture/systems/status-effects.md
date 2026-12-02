@@ -13,6 +13,7 @@
 > **Status (M7):**
 > - **Dynamic modifiers:** a modifier `value` may be a `Scalar`; see [Dynamic modifiers](#dynamic-modifiers).
 > - **Tags:** `untargetable` and `phasing`, folded into the synced `CcFlags { targetable, phasing }` by `CcFlagsSystem` (phase `status`, after `StatusTickSystem`); see [Crowd-control tags](#crowd-control-tags).
+> - **Hero passives:** `UnitDef.passives` lists permanent statuses that `spawnUnit` applies once (trace root `passive:<unit id>`; registry: known and permanent). Death keeps them (`removeNonPermanent`), despawn removes them. Innae's P *Ravenous* (`innae.ravenous`) is the first.
 >
 > Statuses themselves are not synced yet (no icons); `CcFlags` is. *Planned:* `stack`/`onMaxStacks`, the other CC tags and flags, dispel, `onApply`/`onExpire`/`onRemove`.
 
@@ -102,7 +103,8 @@ type StatusTag = 'stun' | 'root' | 'silence' | 'disarm' | 'taunt' | 'slow'
 - **Readers (one each):**
   - `targetable` → `canInteract`, through `TargetEnv.targetable(e)` (server: `worldTargetEnv`; client: `mirrorTargetEnv` over the synced flags). An untargetable unit is in no one else's selection: circle, cone, line, first-on-ray (projectiles fly past it), auto-acquire, attack orders, and creep brains (dropped on their next think). Auto-attackers drop it as a target the tick after the flag folds. A chase (`follow` goal) on it ends in the movement phase of that tick, before steering: `EngagementSlotSystem` keeps a follow only while `canFollow` (`canInteract` with any team) holds, and the client predictor ends its predicted chase on the same rule, so both stop in the same tick. The flow field does not lead creeps to an untargetable hero. Statuses already on the unit keep ticking (DoTs land), and the unit's own `self` effects still reach it.
   - `phasing` → collision: `worldEnv.neighbours` (and the client's `clientEnv`) skip phasing units, and a phasing unit sees no neighbours, so it ignores units both ways. Pillars and the zone edge still block it. The occupancy grid skips its footprint, and its own path plans ignore crowds. `CcFlagsSystem` also counts phasing units (`services.ccCounts.phasing`); while it is 0, `worldEnv` and the occupancy stamp skip the per-unit phasing lookups.
-- **Phasing that ends inside others** (expiry or removal): in the same `CcFlagsSystem` run, only the formerly phasing unit moves, to the nearest free spot (`findFreeSpot`; ADR 0009: the mover only, nobody is pushed). A unit that dies while phasing is inactive (no collision) and is placed on a free spot when it revives.
+- **Forced motion folds in as phasing (M7):** a unit with `ForcedMotion` (a dash) gets `phasing: true` from the same fold, so a dash reuses the collision skip, the count and the free-spot placement below ([movement](movement.md#forced-motion-forcedmotionsystem)).
+- **Phasing that ends inside others** (expiry, removal, or a dash ending): in the same `CcFlagsSystem` run, only the formerly phasing unit moves, to the nearest free spot (`findFreeSpot`; ADR 0009: the mover only, nobody is pushed). A unit that dies while phasing is inactive (no collision) and is placed on a free spot when it revives.
 
 ## Dynamic modifiers
 A status modifier `value` is a number or a `Scalar` (M7). A Scalar value is evaluated with the applier's level and stat snapshot (`inst.ctx`) plus the **holder's** HP state through `selfRatios: { hpFrac?, missingHpFrac? }`. Example: P *Ravenous*, `abilityVamp = { base: 0.10, selfRatios: { missingHpFrac: 0.30 } }`.

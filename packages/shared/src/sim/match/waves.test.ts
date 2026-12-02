@@ -18,7 +18,7 @@ import { TeamWave, WaveMember } from './teamWave';
 
 const chunk = (count: number, delay = 10, creep = CHASER_UNIT.id): ChunkDef => ({ groups: [{ creep, count, spawn: 0, interval: 0.1 }], delay });
 const round = (chunks: ChunkDef[], o: Partial<RoundDef> = {}): RoundDef => ({ kind: 'wave', chunks, ...o });
-const players = (team: string, n: number) => Array.from({ length: n }, (_, i) => `${team}-p${i}` as PlayerId);
+const players = (team: string, n: number) => Array.from({ length: n }, (_, i) => ({ player: `${team}-p${i}` as PlayerId }));
 
 interface Rig {
   t: TestWorld;
@@ -29,7 +29,7 @@ interface Rig {
 /** A match on `rounds` with the given team sizes, stepped into round 1's wave. */
 function rig(rounds: RoundDef[], sizes: Partial<Record<HeroTeamId, number>> = { team1: 3 }): Rig {
   const t = createTestWorld({ mode: 'match', map: MATCH_MAP, rounds, combat: false, units: [BOSS_PLACEHOLDER_UNIT] });
-  const rosters: Partial<Record<HeroTeamId, PlayerId[]>> = {};
+  const rosters: Partial<Record<HeroTeamId, { player: PlayerId }[]>> = {};
   for (const [team, n] of Object.entries(sizes)) rosters[team as HeroTeamId] = players(team, n);
   const heroes = t.sim.startMatch(rosters);
   const r: Rig = { t, heroes, evs: [] };

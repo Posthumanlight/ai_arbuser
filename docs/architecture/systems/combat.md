@@ -28,7 +28,8 @@
 - **Idle auto-acquire never walks:** a unit with no movement goal attacks the nearest enemy already in range. Focus (`attack` intent from a player) and attack-move do walk (a `follow` goal at 0.8 × attack range).
 - **AI orders don't move the unit:** a chaser's brain keeps its movement (flow field, engagement slot) and only names the target once in range.
 - **Range test:** surface distance (centre distance − both radii) ≤ `attackRange`.
-- **Moving cancels the windup;** recovery can't be skipped (`readyAt` keeps the cadence).
+- **Moving cancels the windup;** recovery can't be skipped (`readyAt` keeps the cadence), except by the `resetAttack` effect (M7): it ends a recovery and drops `readyAt` to now, so the next swing starts at the next combat phase; a windup in progress is kept.
+- **Forced motion (M7):** while a unit dashes, its swings are suspended (a windup is cancelled; the target and orders are kept for after the dash).
 - **Melee only;** ranged attacks will spawn homing projectiles through the same effect.
 
 1. **Picking a target:**
@@ -59,8 +60,8 @@
 6. shields absorb (soonest-expiring first) → emit shieldAbsorbed
 7. hp −= remaining; DamageLog.push; emit damageDealt
 8. vampirism (the source's LIVE abilityVamp / lifesteal when the damage lands, only if HP was removed):
-   if ctx.trace[0].kind == 'ability' → HealService.apply(source, dealt × abilityVamp)
-   if isAttack                        → HealService.apply(source, dealt × lifesteal)
+   if ctx.trace[0].kind == 'ability'     → HealService.apply(source, dealt × abilityVamp)
+   else if ctx.trace[0].kind == 'attack' → HealService.apply(source, dealt × lifesteal)
 9. fire triggers: source.onDamageDealt, target.onDamageTaken, (isAttack) source.onAttackHit   → may enqueue effects
 10. if hp ≤ 0 and not already dying → mark `Dying { killer: source }` (DeathSystem handles it in phase `death`)
 ```
@@ -68,7 +69,7 @@
 - Damage types: `'physical' | 'magic' | 'true'`.
 - `mitigate` is a pure function, tested in isolation.
 - `HealService.apply(ctx, target, amount): number` is the only HP increaser (per-tick regeneration aside). It returns the HP actually restored and emits `healed { source, target, amount, origin, trace }`. It restores nothing (and emits nothing) for a missing or full-health target, a dead or dying one (`isAliveNow`), or an amount that is NaN, infinite, zero or negative. Heals clamp to `maxHp`.
-- **Vampirism (M7):** *ability damage* means the effect chain started with an ability (the trace's root kind is `ability`), so a status pulse or trigger rooted in an ability counts, and one rooted in an attack uses `lifesteal`. A vamp heal's trace is the hit's trace plus a `vamp:abilityVamp` or `vamp:lifesteal` step. Both stats are the source's **live** values at the moment the damage lands, not the cast-time `ctx.sourceStats` snapshot (unlike crit and amp), because Ravenous scales with current missing HP and R pulses last seconds. A despawned source heals nothing (no throw), and a dead one cannot be healed. The `heal` effect (`{ type: 'heal', amount, to?: 'target' | 'source' }`) goes through the same service ([abilities](abilities.md)).
+- **Vampirism (M7):** *ability damage* means the effect chain started with an ability (the trace's root kind is `ability`), so a status pulse or trigger rooted in an ability counts. *Attack damage* likewise means the chain's root kind is `attack`: the swing itself and every on-hit proc rooted in it (Innae's Flay bonus, an item on-hit) heal by `lifesteal`, whether or not the hit has `isAttack` (which only enables crits and `onAttackHit`). The root decides, so a hit never heals by both; any other root (an item, a passive) heals by neither. A vamp heal's trace is the hit's trace plus a `vamp:abilityVamp` or `vamp:lifesteal` step. Both stats are the source's **live** values at the moment the damage lands, not the cast-time `ctx.sourceStats` snapshot (unlike crit and amp), because Ravenous scales with current missing HP and R pulses last seconds. A despawned source heals nothing (no throw), and a dead one cannot be healed. The `heal` effect (`{ type: 'heal', amount, to?: 'target' | 'source' }`) goes through the same service ([abilities](abilities.md)).
 - **Kill credit:** `Dying.killer` is the last damaging **unit**. Summons credit their owner, and damage from areas and projectiles credits their `source`. Boss participation is computed from the `DamageLog` share ([match-director score](match-director.md#score)).
 
 ## Death (phase `death`, summary; rewards in [progression](progression.md))

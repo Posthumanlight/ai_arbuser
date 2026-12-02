@@ -15,8 +15,11 @@ import type { AbilityDef } from '../abilities/types';
 import type { SimEvent } from '../events';
 import type { PlayerId } from '../intents/types';
 import { CcFlags } from '../status/ccFlags';
-import { DashView, ForcedMotion } from './forcedMotion';
+import { DASH_LEAD_TICKS, DashView, ForcedMotion } from './forcedMotion';
 import { createDashStep, stepDash } from './kernel/dash';
+import { createWorldEnv } from './kernel/worldEnv';
+import { reviveHero } from '../spawn/reviveHero';
+import type { System } from '../context';
 
 const P = 'p' as PlayerId;
 const SPEED = 22;
@@ -141,7 +144,7 @@ describe('dash effect', () => {
     expect(t.pos(h).x).toBeCloseTo(5, 9);
     expect(t.pos(h).y).toBeCloseTo(0, 9);
     // The first step waits one tick for the phasing fold (the cast tick resolves the effect, the next folds).
-    expect(moved[0]).toBe(castTick + 2);
+    expect(moved[0]).toBe(castTick + DASH_LEAD_TICKS);
     expect(dashing(t, h)).toBe(false);
     expect(t.sim.world.has(h, DashView)).toBe(false);
 
@@ -163,7 +166,7 @@ describe('dash effect', () => {
     expect(view.toX).toBeCloseTo(4, 6);
     expect(view.toY).toBeCloseTo(3, 6);
     expect(view.speed).toBe(SPEED);
-    expect(view.startTick).toBe(t.sim.tick + 1);
+    expect(view.startTick).toBe(t.sim.tick + DASH_LEAD_TICKS);
     expect(t.sim.world.getOrThrow(h, ForcedMotion).startTick).toBe(view.startTick);
   });
 
@@ -180,14 +183,15 @@ describe('dash effect', () => {
   });
 
   it('stops at a pillar with no overlap', () => {
-    const map: ArenaMapDef = { ...OPEN_ARENA_MAP, obstacles: [{ x: 4, y: 0, r: 0.7 }] };
+    // (The ring of spawn points at radius 4 must stay walkable, so the pillar stands further out.)
+    const map: ArenaMapDef = { ...OPEN_ARENA_MAP, obstacles: [{ x: 6, y: 0, r: 0.7 }] };
     const t = world({ map, combat: false });
-    const h = hero(t);
+    const h = hero(t, 2, 0);
     t.step();
-    dashTo(t, h, 6, 0);
+    dashTo(t, h, 8, 0);
     expect(dashing(t, h)).toBe(false);
-    expect(t.pos(h).x).toBeCloseTo(2.8, 6);
-    expect(Math.hypot(t.pos(h).x - 4, t.pos(h).y)).toBeGreaterThanOrEqual(1.2 - 1e-6);
+    expect(t.pos(h).x).toBeCloseTo(4.8, 6);
+    expect(Math.hypot(t.pos(h).x - 6, t.pos(h).y)).toBeGreaterThanOrEqual(1.2 - 1e-6);
   });
 
   it('stops at the zone edge', () => {
@@ -210,6 +214,19 @@ describe('dash effect', () => {
     expect(worstOverlap(t)).toBeLessThan(1e-6);
     expect([onSpot, ally].map((e) => t.pos(e))).toEqual(before);
     expect(t.sim.world.getOrThrow(h, CcFlags).phasing).toBe(false);
+  });
+
+  it('Review Focus 1: a one-step dash onto a unit still ends without overlap (it phases before its first step)', () => {
+    const t = world({ combat: false });
+    const h = hero(t);
+    const onSpot = post(t, 1.6, 0); // the landing point (1, 0) is inside its body
+    t.step();
+    const before = t.pos(onSpot);
+    const moved = dashTo(t, h, 1, 0);
+    expect(moved.length).toBeGreaterThanOrEqual(1);
+    expect(dashing(t, h)).toBe(false);
+    expect(worstOverlap(t)).toBeLessThan(1e-6);
+    expect(t.pos(onSpot)).toEqual(before);
   });
 
   it('Review Focus 1: a dash stopped by a pillar inside a crowd leaves nobody overlapping (pillar included)', () => {
@@ -361,5 +378,40 @@ describe('dash effect', () => {
       r.step(3);
     }
     expect(run1.sim.stateHash()).toBe(run2.sim.stateHash());
+  });
+});
+
+describe('relocating a unit ends its forced motion', () => {
+  it('a hero placed by a revive while a dash is attached is not dashing afterwards', () => {
+    let revive: EntityId | null = null;
+    let env: ReturnType<typeof createWorldEnv> | null = null;
+    // The one revive path (Prep, sandbox respawn). It runs before the movement phase here, so a surviving
+    // ForcedMotion would carry on from the new spot in the same tick.
+    const reviver: System = {
+      name: 'TestReviver',
+      phase: 'ai',
+      run(w, ctx) {
+        if (revive === null) return;
+        env ??= createWorldEnv(w, ctx.services);
+        reviveHero(w, ctx, env, revive);
+        revive = null;
+      },
+    };
+    const t = createTestWorld({ units: [DASHER, POST], abilities: [DASH], map: OPEN_ARENA_MAP, combat: false, extraSystems: [reviver] });
+    const h = t.spawn({ x: 3, y: 0 }, { owner: P, defId: DASHER.id });
+    t.step();
+    t.intent(P, { type: 'cast', slot: 'Q', x: 9, y: 0 });
+    run(t, 2);
+    expect(dashing(t, h)).toBe(true);
+    t.sim.world.add(h, Dead, { respawnAt: 0 }); // dead with the dash still attached (normally cleared first)
+    t.sim.world.flush();
+    revive = h;
+    run(t, 1);
+    expect(dashing(t, h)).toBe(false);
+    expect(t.sim.world.has(h, DashView)).toBe(false);
+    const placed = t.pos(h);
+    run(t, 10);
+    expect(t.pos(h)).toEqual(placed);
+    expect(t.sim.world.getOrThrow(h, Motion).vx).toBe(0);
   });
 });

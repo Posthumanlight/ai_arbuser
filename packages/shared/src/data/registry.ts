@@ -1,5 +1,5 @@
 import { NavGrid } from '../sim/movement/navGrid';
-import type { AbilityDef } from '../sim/abilities/types';
+import { CASTABLE_SLOTS, type AbilityDef } from '../sim/abilities/types';
 import type { EffectDef } from '../sim/effects/types';
 import type { TargetSelector } from '../sim/targeting/types';
 import type { ArenaMapDef } from './maps/types';
@@ -44,6 +44,8 @@ function validateStats(u: UnitDef, errors: string[]): void {
 const TRIGGERS: ReadonlySet<string> = new Set(TRIGGER_TYPES);
 const TAGS: ReadonlySet<string> = new Set(STATUS_TAGS);
 const SELF_RATIOS: ReadonlySet<string> = new Set(SELF_RATIO_KEYS);
+/** Slots that hold abilities and cooldowns (`reduceCooldown` targets): every slot but the passive. */
+const COOLDOWN_SLOTS: ReadonlySet<string> = new Set(CASTABLE_SLOTS);
 
 /** Shared state of one validation pass: collected errors and the known status ids (for applyStatus). */
 interface Check {
@@ -108,7 +110,20 @@ function validateEffects(where: string, effects: readonly EffectDef[], c: Check)
         validateEffects(at, e.effects, c);
         break;
       case 'applyStatus':
+      case 'removeStatus':
         if (!c.statusIds.has(e.status)) errors.push(`${at}: unknown status '${e.status}'`);
+        break;
+      case 'reduceCooldown':
+        if (!COOLDOWN_SLOTS.has(e.slot)) errors.push(`${at}: reduceCooldown slot '${String(e.slot)}' has no cooldown`);
+        if (!(e.seconds > 0 && Number.isFinite(e.seconds))) errors.push(`${at}: reduceCooldown seconds must be positive`);
+        break;
+      case 'resetAttack':
+        break;
+      case 'dash':
+        if (!(e.speed > 0 && Number.isFinite(e.speed))) errors.push(`${at}: dash speed must be positive`);
+        if (!(e.width > 0 && Number.isFinite(e.width))) errors.push(`${at}: dash width must be positive`);
+        validateScalar(`${at}.range`, e.range, errors);
+        validateEffects(`${at}.onPass`, e.onPass, c);
         break;
       default: {
         const never: never = e;
@@ -256,6 +271,8 @@ function validateRounds(rounds: readonly RoundDef[], units: ReadonlyMap<string, 
 export interface DataRegistry {
   unit(id: string): UnitDef;
   units(): readonly UnitDef[];
+  /** Selectable heroes (hero select), in data order. */
+  heroes(): readonly UnitDef[];
   ability(id: string): AbilityDef;
   abilities(): readonly AbilityDef[];
   item(id: string): ItemDef;
@@ -317,7 +334,14 @@ export function buildRegistry(raw: {
     validateStats(u, errors);
     if (u.attack && !(u.attack.windupFrac > 0 && u.attack.windupFrac < 1)) errors.push(`${u.id}: attack windupFrac must be in (0, 1)`);
     for (const [slot, id] of Object.entries(u.abilities ?? {})) {
-      if (id !== undefined && !abilityById.has(id)) errors.push(`${u.id}: unknown ability '${id}' in slot ${slot}`);
+      if (id === undefined) continue;
+      if (!COOLDOWN_SLOTS.has(slot)) errors.push(`${u.id}: slot ${slot} holds no ability (a passive is a status in \`passives\`)`);
+      if (!abilityById.has(id)) errors.push(`${u.id}: unknown ability '${id}' in slot ${slot}`);
+    }
+    for (const id of u.passives ?? []) {
+      const p = statusById.get(id);
+      if (!p) errors.push(`${u.id}: unknown passive status '${id}'`);
+      else if (!p.permanent) errors.push(`${u.id}: passive '${id}' must be permanent`);
     }
     if (u.resource) {
       if (!resourceIds.has(u.resource.id)) errors.push(`${u.id}: unknown resource '${u.resource.id}'`);
@@ -328,10 +352,13 @@ export function buildRegistry(raw: {
       const cost = id === undefined ? undefined : abilityById.get(id)?.cost;
       if (cost && cost.resource !== u.resource?.id) errors.push(`${u.id}: ability '${id}' in slot ${slot} costs resource '${cost.resource}' the unit does not declare`);
     }
+    if (u.selectable && u.kind !== 'hero') errors.push(`${u.id}: only a hero can be selectable`);
+    if (u.selectable && !u.name?.trim()) errors.push(`${u.id}: a selectable hero needs a display name`);
     if (u.bounty && !(u.bounty.xp >= 0)) errors.push(`${u.id}: bounty xp must be ≥ 0`);
     if (u.bounty?.gold !== undefined && !(Number.isInteger(u.bounty.gold) && u.bounty.gold >= 0)) errors.push(`${u.id}: bounty gold must be a non-negative integer`);
     byId.set(u.id, u);
   }
+  const heroes = raw.units.filter((u) => u.selectable === true);
   const zoneIds = new Set<string>();
   raw.map.zones.forEach((z, i) => {
     if (zoneIds.has(z.id)) errors.push(`map: duplicate zone id ${z.id}`);
@@ -358,6 +385,7 @@ export function buildRegistry(raw: {
       return u;
     },
     units: () => raw.units,
+    heroes: () => heroes,
     ability(id) {
       const a = abilityById.get(id);
       if (!a) throw new Error(`Unknown ability '${id}'`);

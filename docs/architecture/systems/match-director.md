@@ -5,7 +5,7 @@
 
 > **Status (M6):** built:
 > - teams `team1`…`team4`, MATCH_MAP (4 arenas + `pvp`), team entities (`TeamProgress`, `TeamWave`, `TeamScore`)
-> - `MatchState` and `MatchService` (phase handlers prep / wave / pvp-stub / end, `startMatch(rosters)`, `skipPhase`, match shop rules)
+> - `MatchState` and `MatchService` (phase handlers prep / wave / pvp-stub / end, `startMatch(rosters)` (rosters of `{ player, heroId? }`; no `heroId` = the default hero, an id that is not a selectable hero throws), `skipPhase`, match shop rules)
 > - the chunk spawner inside the wave handler (`chunkSpawner.ts`; the cap counts alive + still to spawn; only `WaveMember` creeps count, so debug spawns never do)
 > - scaling at spawn (`scaling.ts`, modifiers with source `scaling`)
 > - wave outcomes: a same-tick last-creep-and-last-hero death is a **wipe**

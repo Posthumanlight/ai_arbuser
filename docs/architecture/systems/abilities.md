@@ -12,6 +12,14 @@
 > - **M7:** new effect `heal { amount: Scalar, to?: 'target' | 'source' }` (default: the context target) applied through `HealService`; the registry validates its amount (no `targetRatios`).
 > - The registry validates every effect tree (abilities, status pulses, trigger effects) with one recursive walk, including `applyStatus` status ids.
 > - **M7:** `Scalar.selfRatios` (`hpFrac`, `missingHpFrac`) scale by the HP state of the unit **holding** a status; the registry allows them only in status modifier values ([status-effects](status-effects.md#dynamic-modifiers)). `evaluateScalar` stays the one evaluator.
+> - **M7:** new effects, all validated by the registry walk:
+>   - `reduceCooldown { slot, seconds }`: the slot's cooldown on `ctx.source` ends `seconds` sooner, never before now (`readyAt = max(now, readyAt − ticks)`). A ready or missing slot is left alone. It goes through the one cooldown accessor by slot (`abilities/cooldowns.ts`: `slotReadyAt`, `setSlotCooldown`, `reduceSlotCooldown`), which `CastSystem` also uses and which keeps the synced `AbilityCooldowns` view in step (every slot of `ABILITY_SLOTS` is synced). The registry rejects `P` (no cooldown) and a non-positive `seconds`.
+>   - `removeStatus { status, to?: 'target' | 'source' }`: removes one instance of the status (any source) from the context target (default) or the source, with reason `removed`. Absent: a no-op.
+>   - `resetAttack` (source): a swing in recovery ends and `readyAt` drops to now, so the next swing starts at the next combat phase (effects resolve after `combat`). A windup in progress is kept. A unit without an attack ignores it.
+>   - `dash { range: Scalar, speed, width, filter, onPass }`: forced motion of the source toward `ctx.point`, clamped to `range`. It passes through units, stops at pillars and the zone edge, and runs `onPass` once on each unit its swept path touches (`width` is the full width of the swept line, filtered through `canInteract`). See [movement](movement.md#forced-motion-forcedmotionsystem).
+>   - `validateCast` rejects a cast as `busy` while a cast time or a dash is in progress (`CastView.busy`).
+> - **M7:** the passive slot P is never castable (`CASTABLE_SLOTS` = Q, W, E, R; `isCastableSlot`): the server's `parseCast` drops a `P` cast (counted), `validateCast` rejects it as `noAbility`, and the registry refuses an ability in slot P. A hero passive is a permanent status in `UnitDef.passives` ([status-effects](status-effects.md)).
+> - **M7:** Innae's kit (`data/heroes/innae.ts`) is the first hero kit built only from these effects: Q `dash`, W two `select` cones (damage; `reduceCooldown Q` on the nearest 3), E `resetAttack` + `applyStatus` (a status whose `onAttackHit` trigger deals the bonus, `reduceCooldown Q` and `removeStatus` itself), R `applyStatus` (tags `untargetable` + `phasing`, a periodic `select` circle), P a passive status with a dynamic `abilityVamp` modifier ([heroes](../../design/heroes.md#innae-as-built-m7)).
 > - **M7:** `canInteract` also requires the unit to be **targetable** (`TargetEnv.targetable`, from `CcFlags`), except for the seeker itself: an `untargetable` unit leaves every other unit's selections (circle, cone, line, first-on-ray, auto-acquire, attack orders, creep brains).
 
 ## Purpose
@@ -73,7 +81,15 @@ interface TargetFilter {
 - The owner's example `damage = level × 5 + attack power` is written `{ perLevel: 5, ratios: { attackDamage: 1 } }`.
 - Cooldowns and costs may scale too (e.g. `cooldown: { base: 10, perLevel: -0.1, min: 6 }`). **Always clamp** decreasing values, because levels are uncapped. The registry rejects a decreasing Scalar without `min`.
 - **Snapshot rule (M4):** the source's stats and the level are snapshotted once, when the attack or cast first enqueues (`EffectContext.sourceStats`); nested effects share the snapshot. A projectile therefore still resolves after its caster died, and a buff gained mid-flight doesn't change a bolt already fired. Statuses snapshot `level` at application, so a DoT doesn't change mid-way.
-- **Unlock:** `CastSystem` rejects a cast while `teamLevel < unlockLevel` (`castRejected { reason: 'locked' }`). The HUD greys out the button and shows the unlock level.
+- **Unlock:** `CastSystem` rejects a cast while `teamLevel < unlockLevel` (`castRejected { reason: 'locked' }`). The level is `ProgressService.levelOf(caster)`, the team level. The HUD greys out the button and shows the unlock level.
+
+## Slots and targeting kinds (M7)
+- **Every slot is synced.** `AbilityCooldowns` carries `{s}Id` (str), `{s}ReadyAt` and `{s}StartedAt` (u32) for each slot `s` in `ABILITY_SLOTS` (`pId`, `qId`, `qReadyAt`, ... `rStartedAt`). The fields come from `slotFields()` (never hand-listed), `slotField(slot, part)` maps a slot to its field, and `cooldowns.ts` is the only writer. A slot the unit lacks has `''` and `0`.
+- **The `cast` message** is `{ slot, x, y }` with `slot` one of the castable slots Q/W/E/R (never the passive P). The server parses it by hand (`parseCast`); an unknown or passive slot or a bad payload is dropped and counted (`droppedMessages`) and the sender stays connected.
+- **Aim by `targeting.kind`:**
+  - `point`: the effect context's `point` is the clicked point, clamped to the ability's `range` along the aim direction (never rejected for being too far); the caster turns to face it.
+  - `direction`: the context's `dir` is the direction to the clicked point (the facing when it is on the caster); the caster turns to face it.
+  - `none`: any aim sent is ignored. `dir` is the caster's facing, `point` is the caster, and the facing is unchanged.
 
 ## Cast lifecycle (`CastSystem`)
 1. A `cast` intent arrives. It is validated by the shared `validateCastTarget(view, caster, ability, target)`:
@@ -115,7 +131,11 @@ type EffectDef =
   | { type: 'applyStatus'; status: StatusId; duration?: Scalar; stacks?: number }
   | { type: 'dispel'; tags: StatusTag[]; team: 'ally' | 'enemy' }
   // motion
-  | { type: 'dash'; distance: Scalar; speed: number; onArrive?: EffectDef[]; passThrough?: EffectDef[] }
+  | { type: 'dash'; range: Scalar; speed: number; width: number; filter: TargetFilter; onPass: EffectDef[] }   // built (M7)
+  // cooldowns, statuses, attacks (built, M7)
+  | { type: 'reduceCooldown'; slot: AbilitySlot; seconds: number }
+  | { type: 'removeStatus'; status: StatusId; to?: 'target' | 'source' }
+  | { type: 'resetAttack' }
   | { type: 'knockback'; distance: Scalar; speed: number; from: 'source' | 'point' }
   | { type: 'pull'; distance: Scalar; speed: number }
   | { type: 'teleport'; to: 'point' | 'target' }
@@ -158,7 +178,8 @@ Every selector applies `canInteract(source, unit, filter)`: team, **same zone**,
   ```
 - `EffectApi` (ISP), given to handlers:
   - `damage`, `heal`, `addShield`, `applyStatus`, `dispel`
-  - `startForcedMotion`, `spawnProjectile`, `spawnArea`, `summon`
+  - `startForcedMotion` (built as `dash`), `spawnProjectile`, `spawnArea`, `summon`
+  - `reduceCooldown`, `removeStatus`, `resetAttack` (M7)
   - `select`, `stat`, `enqueue`, `rng`
 
   Handlers never touch the `World` directly.

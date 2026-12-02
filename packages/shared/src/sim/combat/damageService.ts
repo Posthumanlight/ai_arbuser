@@ -20,7 +20,8 @@ const DAMAGE_AMP = statIndex('damageAmp');
  * target reduction → armor / magic resist → hp. The first hit that takes a unit to 0 marks it `Dying`
  * (killer = its source, cause = the context); later hits in the same tick do nothing.
  * Vampirism: after the hit, the source heals by `abilityVamp × removed` when the chain's root is an ability,
- * and by `lifesteal × removed` when the hit is an attack. Both read the source's LIVE stats at the moment the
+ * and by `lifesteal × removed` when the chain's root is an auto-attack (the swing itself and every on-hit proc
+ * rooted in it, e.g. an empowered-attack bonus). The root decides, so a hit never heals by both. Both read the source's LIVE stats at the moment the
  * damage lands (not the cast-time snapshot: Ravenous scales with current missing HP and R pulses last seconds);
  * a despawned source has no stats and heals nothing.
  * It is also the single fire point of `onDamageDealt`, `onAttackHit` and `onDamageTaken` (triggers.md).
@@ -58,7 +59,7 @@ export class DamageService {
       this.world.add(target, Dying, { killer: source, cause: ctx });
     }
     if (removed > 0) {
-      this.vamp(ctx, removed, isAttack);
+      this.vamp(ctx, removed);
       const info = { damageType: type, isAttack };
       this.triggers.fire('onDamageDealt', source, target, ctx, info);
       if (isAttack) this.triggers.fire('onAttackHit', source, target, ctx, info);
@@ -67,10 +68,11 @@ export class DamageService {
     return removed;
   }
 
-  /** Heals the source for a share of `removed`; the heal's trace is the hit's trace plus a `vamp` step. */
-  private vamp(ctx: EffectContext, removed: number, isAttack: boolean): void {
-    if (ctx.trace[0]?.kind === 'ability') this.heal(ctx, 'abilityVamp', removed);
-    if (isAttack) this.heal(ctx, 'lifesteal', removed);
+  /** Heals the source for a share of `removed`, by the chain's root kind; the heal's trace is the hit's trace plus a `vamp` step. */
+  private vamp(ctx: EffectContext, removed: number): void {
+    const root = ctx.trace[0]?.kind;
+    if (root === 'ability') this.heal(ctx, 'abilityVamp', removed);
+    else if (root === 'attack') this.heal(ctx, 'lifesteal', removed);
   }
 
   private heal(ctx: EffectContext, id: 'abilityVamp' | 'lifesteal', removed: number): void {

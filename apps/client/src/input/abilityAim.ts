@@ -2,9 +2,12 @@ import type { Vec2 } from '@arena/shared';
 
 export type AimState =
   | { readonly kind: 'none' }
-  /** Dragging: `dir` is the unit aim direction in screen space; `cancel` while back over the button. */
-  | { readonly kind: 'aiming'; readonly dirX: number; readonly dirY: number; readonly cancel: boolean }
-  | { readonly kind: 'cast'; readonly dirX: number; readonly dirY: number }
+  /**
+   * Dragging: `dir` is the unit aim direction in screen space, `dx`/`dy` the drag from the button centre in
+   * pixels (its length sets a point ability's distance, pointAim); `cancel` while back over the button.
+   */
+  | { readonly kind: 'aiming'; readonly dirX: number; readonly dirY: number; readonly dx: number; readonly dy: number; readonly cancel: boolean }
+  | { readonly kind: 'cast'; readonly dirX: number; readonly dirY: number; readonly dx: number; readonly dy: number }
   | { readonly kind: 'quickcast' }
   | { readonly kind: 'cancelled' };
 
@@ -21,11 +24,13 @@ export function createAbilityAim(center: Vec2, buttonRadiusPx: number) {
   let left = false;
   let dirX = 1;
   let dirY = 0;
+  let dx = 0;
+  let dy = 0;
 
   const over = (p: Vec2): boolean => Math.hypot(p.x - center.x, p.y - center.y) <= buttonRadiusPx;
   const aimAt = (p: Vec2): void => {
-    const dx = p.x - center.x;
-    const dy = p.y - center.y;
+    dx = p.x - center.x;
+    dy = p.y - center.y;
     const len = Math.hypot(dx, dy);
     if (len > 0) {
       dirX = dx / len;
@@ -44,7 +49,7 @@ export function createAbilityAim(center: Vec2, buttonRadiusPx: number) {
       if (!over(p)) left = true;
       if (!left) return NONE;
       aimAt(p);
-      return { kind: 'aiming', dirX, dirY, cancel: over(p) };
+      return { kind: 'aiming', dirX, dirY, dx, dy, cancel: over(p) };
     },
     up(p: Vec2): AimState {
       if (!pressed) return NONE;
@@ -53,7 +58,7 @@ export function createAbilityAim(center: Vec2, buttonRadiusPx: number) {
       if (!left) return { kind: 'quickcast' };
       if (over(p)) return { kind: 'cancelled' };
       aimAt(p);
-      return { kind: 'cast', dirX, dirY };
+      return { kind: 'cast', dirX, dirY, dx, dy };
     },
     /** The pointer was lost (pointercancel, tab hidden): nothing is cast. */
     reset(): void {

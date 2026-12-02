@@ -12,6 +12,8 @@ import {
   TICK_RATE,
   SYNCED_COMPONENTS,
   evaluateScalar,
+  slotField,
+  type AbilityCooldownsData,
   type AbilityDef,
   type HeroStatsData,
   type TeamId,
@@ -97,6 +99,8 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   // Room mode: a real match (lobby, 4 team arenas) by default; `?sandbox=1` is free play on the single arena.
   const params = new URLSearchParams(location.search);
   const sandbox = params.get('sandbox') === '1';
+  // Dev: `?hero=unit.innae` picks the sandbox hero (an unknown id plays the default). Match rooms pick in the lobby.
+  const sandboxHero = sandbox ? (params.get('hero') ?? undefined) : undefined;
   const map = sandbox ? ARENA_MAP : MATCH_MAP;
   const renderer = new WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_DPR));
@@ -146,8 +150,8 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   const ownTeam = (): string => (mirror.ownEntity(sessionId)?.components.team as { team?: string } | undefined)?.team ?? 'team1';
   /** The own hero's Q ability def (from the synced cooldown view), for range and cost. */
   const ownQ = (): AbilityDef | undefined => {
-    const id = (mirror.ownEntity(sessionId)?.components.abilityCooldowns as { qId?: string } | undefined)?.qId;
-    return ABILITY_DEFS.find((a) => a.id === id);
+    const view = mirror.ownEntity(sessionId)?.components.abilityCooldowns as Partial<AbilityCooldownsData> | undefined;
+    return ABILITY_DEFS.find((a) => a.id === view?.[slotField('Q', 'Id')]);
   };
   /** The rendered (predicted) own hero, for casting from where the player sees it. */
   const ownHero = (): { self: number; team: TeamId; zone: ZoneId; x: number; y: number; facing: number } | null => {
@@ -239,8 +243,8 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
       drawCalls: () => renderer.info.render.calls,
       heroStats: () => heroStats,
       qCooldown: () => {
-        const cd = mirror.ownEntity(sessionId)?.components.abilityCooldowns as { qReadyAt?: number; qStartedAt?: number } | undefined;
-        return cd ? { readyAt: cd.qReadyAt ?? 0, startedAt: cd.qStartedAt ?? 0, tick: mirror.tick } : null;
+        const cd = mirror.ownEntity(sessionId)?.components.abilityCooldowns as Partial<AbilityCooldownsData> | undefined;
+        return cd ? { readyAt: cd[slotField('Q', 'ReadyAt')] ?? 0, startedAt: cd[slotField('Q', 'StartedAt')] ?? 0, tick: mirror.tick } : null;
       },
       ownHealth: () => {
         const c = mirror.ownEntity(sessionId)?.components;
@@ -333,7 +337,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   };
 
   try {
-    const room = await joinMatch({ sandbox });
+    const room = await joinMatch({ sandbox, ...(sandboxHero !== undefined ? { hero: sandboxHero } : {}) });
     sessionId = room.sessionId;
     clock = room.clock;
     prediction = new Prediction(room, mirror, env, nav, map);
@@ -400,12 +404,12 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     const own = mirror.ownEntity(sessionId);
     const c = own?.components;
     const q = ownQ();
-    const cd = c?.abilityCooldowns as { qReadyAt?: number; qStartedAt?: number } | undefined;
+    const cd = c?.abilityCooldowns as Partial<AbilityCooldownsData> | undefined;
     const level = (ownProgress() as { level?: number } | undefined)?.level ?? 1;
     const res = c?.heroResource as { id?: string; cur?: number } | undefined;
     const cost = q?.cost ? evaluateScalar(q.cost.amount, level, () => 0) : 0;
     const affordable = !q?.cost || cost <= 0 || (res?.id === q.cost.resource && (res.cur ?? 0) >= cost);
-    abilityButton.setState(cooldownFraction(cd?.qReadyAt ?? 0, cd?.qStartedAt ?? 0, mirror.tick), affordable && c?.dead === undefined);
+    abilityButton.setState(cooldownFraction(cd?.[slotField('Q', 'ReadyAt')] ?? 0, cd?.[slotField('Q', 'StartedAt')] ?? 0, mirror.tick), affordable && c?.dead === undefined);
     const hero = ownHero();
     if (aimDir && hero && q) aim.show(hero.x, hero.y, aimDir.x, aimDir.y, evaluateScalar(q.range, level, () => 0), aimCancel);
     else aim.hide();

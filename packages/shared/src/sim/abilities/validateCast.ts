@@ -1,6 +1,6 @@
 import { evaluateScalar } from '../../data/scalar';
 import type { StatKey } from '../stats/stats';
-import type { AbilityDef, AbilitySlot } from './types';
+import { isCastableSlot, type AbilityDef, type AbilitySlot } from './types';
 
 export type CastRejection = 'noAbility' | 'dead' | 'locked' | 'cooldown' | 'resource' | 'busy';
 
@@ -19,9 +19,12 @@ export interface CastView {
   readonly busy: boolean;
 }
 
-/** The shared cast rules (abilities.md), in order: has it, alive, unlocked, off cooldown, can pay the resource cost, not busy. Null = castable. */
+/**
+ * The shared cast rules (abilities.md), in order: a castable slot (never the passive P) holding an ability, alive,
+ * unlocked, off cooldown, can pay the resource cost, not busy. Null = castable.
+ */
 export function validateCast(view: CastView, slot: AbilitySlot, tick: number): CastRejection | null {
-  const ability = view.ability(slot);
+  const ability = isCastableSlot(slot) ? view.ability(slot) : undefined;
   if (!ability) return 'noAbility';
   if (!view.active) return 'dead';
   if (view.level < (ability.unlockLevel ?? 1)) return 'locked';

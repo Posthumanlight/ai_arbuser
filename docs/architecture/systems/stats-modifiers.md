@@ -22,7 +22,7 @@ export type StatKey = typeof STAT_KEYS[number];
 export type StatId = number & { __brand: 'StatId' };   // index into STAT_KEYS, compiled at registry load
 ```
 
-`lifesteal` is the share of **attack** damage dealt that heals the attacker. `abilityVamp` is the share of **ability** damage dealt (any hit whose effect chain started with an ability) that heals the caster. Both are applied by `DamageService` through `HealService` ([combat](combat.md#damage-pipeline-damageserviceapply)); both are open-ended (min 0).
+`lifesteal` is the share of **attack** damage dealt (any hit whose effect chain started with an auto-attack, on-hit procs included) that heals the attacker. `abilityVamp` is the share of **ability** damage dealt (any hit whose effect chain started with an ability) that heals the caster. Both are applied by `DamageService` through `HealService` ([combat](combat.md#damage-pipeline-damageserviceapply)); both are open-ended (min 0).
 
 Clamps live in `data/stats.ts` (*draft*):
 

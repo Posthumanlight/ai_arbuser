@@ -1,7 +1,7 @@
 import { Room, type Client, type RoomException, type RoomMethodName } from '@colyseus/core';
 import {
   ARENA_MAP,
-  DUMMY_UNIT,
+  DEFAULT_HERO_ID,
   DEBUG_MSG,
   ECONOMY,
   GAME_MSG,
@@ -18,7 +18,7 @@ import {
   TICK_RATE,
   sanitizeMoveInput,
   type EntityId,
-  type HeroTeamId,
+  type MatchRosters,
   type MoveInputLike,
   type PlayerId,
   type QueuedIntent,
@@ -35,7 +35,7 @@ import { parseCast } from './castMessage';
 import { parseBuy, parseSell } from './shopMessage';
 import { addDebugModifier, buildHeroStats, clearDebugModifiers, grantDebugLevel, hurtHero, parseModPreset } from './debugStats';
 import { InputAdapter } from './inputAdapter';
-import { Lobby, parsePick } from './lobby';
+import { Lobby, parseHero, parsePick } from './lobby';
 import { MoveInput } from './moveInputSchema';
 
 const VIZ_INTERVAL_TICKS = 10; // 500 ms
@@ -70,10 +70,12 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
   });
 
   private sim!: Simulation;
+  /** Ids of the selectable heroes (the lobby's pick list, the sandbox `hero` option's whitelist). */
+  private heroIds: readonly string[] = [];
   private adapter!: SyncAdapter;
   private readonly units = new Map<string, EntityId>();
   private readonly moveAdapters = new Map<string, InputAdapter>();
-  private readonly lobby = new Lobby();
+  private lobby!: Lobby;
   private views!: ViewManager;
   private roomPhase: RoomPhase = 'waiting';
   /** Room clock time of the previous step; equal on catch-up steps (see collectMoveInputs). */
@@ -155,6 +157,19 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
       if (this.lobby.isFull()) this.startMatch();
       else this.broadcastLobby();
     },
+    [LOBBY_MSG.hero]: (client: Client, raw: unknown) => {
+      const heroId = parseHero(raw);
+      if (heroId === null) {
+        this.droppedMessages++;
+        return;
+      }
+      if (this.roomPhase !== 'waiting') return; // too late: the match has started with the picked heroes
+      if (!this.lobby.setHero(client.sessionId, heroId)) {
+        this.droppedMessages++; // unknown hero id
+        return;
+      }
+      this.broadcastLobby();
+    },
     [LOBBY_MSG.start]: (client: Client) => {
       if (this.roomPhase === 'waiting' && this.lobby.canStart(client.sessionId)) this.startMatch();
     },
@@ -215,6 +230,8 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
     this.roomPhase = options?.sandbox === true ? 'sandbox' : 'waiting';
     const match = createMatch((Math.random() * 2 ** 31) | 0, this.debug ? this.movementTimer.systems : [], this.roomPhase === 'sandbox' ? 'sandbox' : 'match');
     this.sim = match.sim;
+    this.heroIds = match.data.heroes().map((h) => h.id);
+    this.lobby = new Lobby(this.heroIds, DEFAULT_HERO_ID);
     this.adapter = match.adapter;
     this.setState(match.state);
     this.views = new ViewManager(this.sim.world, match.state);
@@ -225,12 +242,14 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
     this.patchRate = null;
   }
 
-  override onJoin(client: Client): void {
+  override onJoin(client: Client, options?: { hero?: unknown }): void {
     if (this.roomPhase === 'playing') throw new Error('the match has started');
     this.moveAdapters.set(client.sessionId, new InputAdapter());
     if (this.roomPhase === 'sandbox') {
       const at = ARENA_SPAWNS[this.joins++ % ARENA_SPAWNS.length]!;
-      const e = this.sim.spawnUnit(DUMMY_UNIT.id, { at, zone: 'arena', team: 'team1', owner: client.sessionId as PlayerId });
+      // An unknown or malformed `hero` option plays the default hero (it must never reject the join).
+      const hero = typeof options?.hero === 'string' && this.heroIds.includes(options.hero) ? options.hero : DEFAULT_HERO_ID;
+      const e = this.sim.spawnUnit(hero, { at, zone: 'arena', team: 'team1', owner: client.sessionId as PlayerId });
       this.units.set(client.sessionId, e);
       this.sync(this.sim.tick);
       return;
@@ -281,7 +300,7 @@ export class MatchRoom extends Room<{ state: MatchStateLike; input: MoveInputLik
   /** Lobby → match: every slot holder gets a hero in its team's arena; the room locks. */
   private startMatch(): void {
     // Lobby ids are Colyseus session ids, which are the sim's player ids.
-    const heroes = this.sim.startMatch(this.lobby.rosters() as Partial<Record<HeroTeamId, readonly PlayerId[]>>);
+    const heroes = this.sim.startMatch(this.lobby.rosters() as MatchRosters);
     for (const [player, e] of heroes) this.units.set(player, e);
     this.roomPhase = 'playing';
     void this.lock();

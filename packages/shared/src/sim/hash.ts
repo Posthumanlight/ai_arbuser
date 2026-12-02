@@ -5,6 +5,7 @@ import { AttackState } from './combat/autoAttack';
 import { Projectile } from './combat/projectile';
 import { Statuses } from './status/statuses';
 import { CcFlags } from './status/ccFlags';
+import { ForcedMotion } from './movement/forcedMotion';
 import { MatchState } from './match/matchState';
 import { TeamWave } from './match/teamWave';
 
@@ -46,6 +47,8 @@ export function hashWorld(world: World, tick: number): string {
     // Derived from statuses, but folded once per tick (so it can lag them) and it steers targeting and collision.
     const cc = world.get(e, CcFlags);
     if (cc) feed(`:c${cc.targetable ? 1 : 0}${cc.phasing ? 1 : 0}`);
+    const fm = world.get(e, ForcedMotion);
+    if (fm) feed(`:f${fm.toX.toFixed(5)},${fm.toY.toFixed(5)}@${fm.startTick}x${fm.speed}h${fm.hit.join(',')}`);
   }
   return h.toString(16).padStart(8, '0');
 }

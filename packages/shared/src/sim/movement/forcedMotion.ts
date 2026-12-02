@@ -2,17 +2,18 @@ import { defineComponent, type EntityId, type World } from '../../ecs';
 import type { ZoneId } from '../../data/maps/types';
 import { Collider, Facing, Motion, PathState, Position, Zone, type TeamId } from '../components/core';
 import type { System } from '../context';
-import { isActive } from '../combat/life';
+import { isActive, isAliveNow } from '../combat/life';
 import type { EffectContext } from '../effects/context';
 import type { DashEffect } from '../effects/types';
 import { selectTargets, type TargetQuery } from '../targeting/selectTargets';
-import { createDashStep, stepDash } from './kernel/dash';
+import { createDashStep, DASH_ARRIVE_EPS, stepDash } from './kernel/dash';
 
 /**
  * A unit moved by an effect instead of its steering (movement.md, forced motion). M7 has one kind, the
  * dash. Server only (it holds the cast context); clients get `DashView`.
  * - While it exists the unit counts as phasing (CcFlagsSystem folds it into `CcFlags.phasing`), its steering
- *   and auto-attack swings are suspended (its move goal is kept) and casts are rejected as `busy`.
+ *   and auto-attack swings are suspended (its move goal and attack target are kept) and casts are rejected
+ *   as `busy`. Death removes it.
  * - `startTick` is the first tick that moves (see DASH_LEAD_TICKS); `hit` lists the units already passed.
  */
 export interface ForcedMotionData {
@@ -50,30 +51,45 @@ export const DashView = defineComponent<DashViewData>('dashView', {
 export const DASH_LEAD_TICKS = 2;
 
 /**
- * Starts a dash of `e` to (toX, toY) in tick `tick` (a new one replaces the current one). The caller
- * clamps the point to the range and skips zero-length dashes.
+ * Effect `dash`: starts a forced motion of `ctx.source` toward `ctx.point`, clamped to `range`, in tick
+ * `tick` (a new dash replaces the current one). No point, a source that is dead or dying, or a point on
+ * the source itself (a zero-length dash) starts nothing: such a dash is over at once and hits nothing.
  */
-export function startDash(world: World, e: EntityId, ctx: EffectContext, def: DashEffect, toX: number, toY: number, tick: number): void {
-  const p = world.getOrThrow(e, Position);
+export function startDash(world: World, ctx: EffectContext, def: DashEffect, range: number, tick: number): void {
+  const e = ctx.source;
+  const point = ctx.point;
+  if (point === undefined || !isAliveNow(world, e)) return;
+  const p = world.get(e, Position);
+  if (!p) return;
+  const dx = point.x - p.x;
+  const dy = point.y - p.y;
+  const dist = Math.hypot(dx, dy);
+  const k = dist > 0 ? Math.min(1, Math.max(0, range) / dist) : 0;
+  if (!(dist * k > DASH_ARRIVE_EPS)) return;
+  const toX = p.x + dx * k;
+  const toY = p.y + dy * k;
   const startTick = tick + DASH_LEAD_TICKS;
   world.add(e, ForcedMotion, { fromX: p.x, fromY: p.y, toX, toY, speed: def.speed, startTick, hit: [], ctx, def });
   world.add(e, DashView, { toX, toY, speed: def.speed, startTick });
   const f = world.get(e, Facing);
-  if (f && (toX !== p.x || toY !== p.y)) f.angle = Math.atan2(toY - p.y, toX - p.x);
+  if (f) f.angle = Math.atan2(dy, dx);
 }
 
-/** Ends any forced motion of `e` in tick `tick` (arrival, a stop, death). Its kept move goal is planned again from here. */
+/**
+ * Ends any forced motion of `e` in tick `tick` (arrival, a stop, death). A kept move goal is planned again
+ * from where the unit stands now.
+ */
 export function endForcedMotion(world: World, e: EntityId, tick: number): void {
   if (!world.has(e, ForcedMotion)) return;
   world.remove(e, ForcedMotion);
   world.remove(e, DashView);
   const m = world.get(e, Motion);
-  const path = world.get(e, PathState);
   if (!m) return;
   m.vx = 0;
   m.vy = 0;
   m.lastDist = Infinity;
   m.stuckTicks = 0;
+  const path = world.get(e, PathState);
   const goal = m.goal;
   if (path && (goal?.kind === 'point' || goal?.kind === 'follow')) {
     path.points = [];
@@ -84,11 +100,13 @@ export function endForcedMotion(world: World, e: EntityId, tick: number): void {
 }
 
 /**
- * Phase `movement`, before steering: advances every forced motion by one `stepDash` (static geometry
- * only) and runs the dash's `onPass` once per unit its swept body touches this tick (`selectTargets`
- * with a line from the old to the new position, `filter`, `canInteract`; the `hit` list dedupes).
- * `onPass` runs with the dash's own cast context (as a projectile's `onHit` does), so its trace root,
- * origin, vampirism and item procs are the ability's. The dash ends on arrival or on contact.
+ * Phase `movement`, after planning and before steering: advances every forced motion by one `stepDash`
+ * (static geometry only: pillars and the zone edge stop it, units never do) and runs the dash's `onPass`
+ * once per unit its swept path touches this tick: `selectTargets` with a line from the old to the new
+ * position, `def.width` wide, `def.filter` (canInteract: alive, same zone, targetable); the `hit` list
+ * dedupes. `onPass` runs with the dash's cast context and the passed unit as the target (as a projectile's
+ * `onHit` does), so its trace root, vampirism and item procs are the ability's. The dash ends on arrival or
+ * on contact with a pillar or the edge.
  */
 export function createForcedMotionSystem(): System {
   const step = createDashStep();
@@ -102,9 +120,11 @@ export function createForcedMotionSystem(): System {
     name: 'ForcedMotionSystem',
     phase: 'movement',
     run(world, ctx) {
+      const dashes = world.query(ForcedMotion, Position).entities;
+      if (dashes.length === 0) return;
       done.length = 0;
       const services = ctx.services;
-      for (const e of world.query(ForcedMotion, Position).entities) {
+      for (const e of dashes) {
         const fm = world.getOrThrow(e, ForcedMotion);
         if (!isActive(world, e)) {
           done.push(e);
@@ -113,12 +133,11 @@ export function createForcedMotionSystem(): System {
         if (ctx.tick < fm.startTick) continue;
         const p = world.getOrThrow(e, Position);
         const zone = world.getOrThrow(e, Zone).zone;
-        const radius = world.getOrThrow(e, Collider).radius;
-        stepDash(p.x, p.y, fm.toX, fm.toY, fm.speed, ctx.dt, radius, services.zones.get(zone), services.obstacles, step);
+        stepDash(p.x, p.y, fm.toX, fm.toY, fm.speed, ctx.dt, world.getOrThrow(e, Collider).radius, services.zones.get(zone), services.obstacles, step);
         const dx = step.x - p.x;
         const dy = step.y - p.y;
         const len = Math.hypot(dx, dy);
-        if (len > 1e-9) {
+        if (len > DASH_ARRIVE_EPS) {
           seeker.self = e;
           seeker.team = fm.ctx.team;
           seeker.zone = zone;

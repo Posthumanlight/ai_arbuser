@@ -1,6 +1,6 @@
 import type { EntityId, World } from '../../ecs';
-import { AbilityCooldowns, AbilitySet } from './abilitySet';
-import type { AbilitySlot } from './types';
+import { AbilityCooldowns, AbilitySet, slotPrefix, type AbilityCooldownsData } from './abilitySet';
+import { ABILITY_SLOTS, type AbilitySlot } from './types';
 
 /**
  * The one cooldown accessor by slot (abilities.md): reads and writes a slot's cooldown on the server's
@@ -34,10 +34,23 @@ export function reduceSlotCooldown(world: World, e: EntityId, slot: AbilitySlot,
   return true;
 }
 
-/** The synced view carries the Q slot only (until every slot is synced). */
+/** The initial synced view: each slot's ability id (empty when the unit has none there) and no cooldown running. */
+export function createCooldownView(abilities: Partial<Record<AbilitySlot, string>>): AbilityCooldownsData {
+  const view: Record<string, string | number> = {};
+  for (const s of ABILITY_SLOTS) {
+    const k = slotPrefix(s);
+    view[`${k}Id`] = abilities[s] ?? '';
+    view[`${k}ReadyAt`] = 0;
+    view[`${k}StartedAt`] = 0;
+  }
+  return view as AbilityCooldownsData;
+}
+
+/** Mirrors a slot's cooldown window into the synced view (every slot of ABILITY_SLOTS is carried). */
 function syncView(world: World, e: EntityId, slot: AbilitySlot, startedAt: number, readyAt: number): void {
   const view = world.get(e, AbilityCooldowns);
-  if (!view || slot !== 'Q') return;
-  view.qStartedAt = startedAt;
-  view.qReadyAt = readyAt;
+  if (!view) return;
+  const k = slotPrefix(slot);
+  view[`${k}StartedAt`] = startedAt;
+  view[`${k}ReadyAt`] = readyAt;
 }

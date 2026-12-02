@@ -1,4 +1,5 @@
 export { avoidance, avoidReach } from './avoid';
+export { createDashStep, DASH_ARRIVE_EPS, stepDash, type DashStep } from './dash';
 export { createNeighbourBuf, NeighbourFill, type MovementEnv, type NeighbourBuf } from './env';
 export { moveDirection, moveTarget, planPath } from './goals';
 export { createStepResult, integrateStep, type StepResult } from './integrate';

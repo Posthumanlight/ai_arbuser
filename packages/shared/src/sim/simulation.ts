@@ -41,6 +41,7 @@ import { createOccupancySystem } from './movement/systems/occupancySystem';
 import { createPathSystem } from './movement/systems/pathSystem';
 import { createSpatialIndexSystem } from './movement/systems/spatialIndexSystem';
 import { createSteeringSystem } from './movement/systems/steeringSystem';
+import { createForcedMotionSystem } from './movement/forcedMotion';
 import { DT, SIM_PHASES, type SimPhase } from './phases';
 import { createRng } from './rng';
 import { ResourceService } from './resources/resourceService';
@@ -50,12 +51,14 @@ import { StatService } from './stats/statService';
 import { DamageService } from './combat/damageService';
 import { HealService } from './combat/healService';
 import { EffectQueue } from './effects/effectQueue';
+import { createEffectContext } from './effects/context';
 import { createEffectResolveSystem } from './effects/effectResolveSystem';
 import { createWorldTargetEnv } from './targeting/worldTargetEnv';
 import { createDeathSystem } from './combat/deathSystem';
 import { AttackState, AutoAttack, createAttackState, createAutoAttackSystem } from './combat/autoAttack';
 import { createProjectileSystem } from './combat/projectile';
 import { AbilityCooldowns, AbilitySet } from './abilities/abilitySet';
+import { createCooldownView } from './abilities/cooldowns';
 import { createCastSystem } from './abilities/castSystem';
 import { createRespawnSystem } from './combat/respawnSystem';
 import { despawnUnit } from './spawn/despawnUnit';
@@ -68,7 +71,7 @@ import { MatchState } from './match/matchState';
 import { idleTeamWave, TeamWave } from './match/teamWave';
 import { emptyTeamScore, Score, TeamScore } from './match/score';
 import { createScoreSystem } from './match/scoreSystem';
-import { createMatchDirectorSystem, MatchService } from './match/matchService';
+import { createMatchDirectorSystem, MatchService, type MatchRosters } from './match/matchService';
 import { createStatsData } from './stats/stats';
 import { StatusService } from './status/statusService';
 import { createStatusTickSystem } from './status/statusTickSystem';
@@ -109,7 +112,7 @@ export interface Simulation {
    * Starts the match (match mode only): each player's hero spawns in its team's arena; returns the heroes.
    * Teams without players sit the match out.
    */
-  startMatch(rosters: Partial<Record<HeroTeamId, readonly PlayerId[]>>): Map<PlayerId, EntityId>;
+  startMatch(rosters: MatchRosters): Map<PlayerId, EntityId>;
   step(inbox: readonly QueuedIntent[]): StepResult;
   spawnUnit(defId: string, o: SpawnOptions): EntityId;
   despawn(e: EntityId): void;
@@ -128,7 +131,7 @@ export interface SimulationOptions {
    * `startMatch` is called (lobby until then); heroes revive at Prep.
    */
   readonly mode?: 'sandbox' | 'match';
-  /** The hero every player gets until hero select exists. */
+  /** The hero of a roster entry that picked none (default: DEFAULT_HERO_ID). */
   readonly heroDefId?: string;
 }
 
@@ -142,6 +145,7 @@ function defaultSystems(mode: 'sandbox' | 'match'): System[] {
     createChaserBrainSystem(), // phase ai: decisions become AiCommandSink pushes, ingested next tick
     createEngagementSlotSystem(), // claims slots, rewrites follow goals before planning
     createPathSystem(),
+    createForcedMotionSystem(), // dashes step (pillars/edges stop them), hit what they pass; steering skips dashers
     createSteeringSystem(),
     createIntegrateSystem(), // MOBA-style resolution: slide or stay, never push (ADR 0009)
     createSpatialIndexSystem(), // settled positions for later phases
@@ -286,7 +290,7 @@ export function createSimulation(o: SimulationOptions): Simulation {
         const slots: Record<string, { abilityId: string; readyAt: number; startedAt: number }> = {};
         for (const [slot, id] of Object.entries(def.abilities)) if (id !== undefined) slots[slot] = { abilityId: id, readyAt: 0, startedAt: 0 };
         world.add(e, AbilitySet, { slots, pending: null, casting: null });
-        world.add(e, AbilityCooldowns, { qId: def.abilities.Q ?? '', qReadyAt: 0, qStartedAt: 0 });
+        world.add(e, AbilityCooldowns, createCooldownView(def.abilities));
       }
       if (def.attack) {
         world.add(e, AutoAttack, { windupFrac: def.attack.windupFrac });
@@ -298,6 +302,11 @@ export function createSimulation(o: SimulationOptions): Simulation {
       services.resources.init(e); // only units whose def declares a hero resource (ADR 0014)
       world.flush();
       events.emit({ type: 'unitSpawned', unit: e });
+      if (def.passives && def.passives.length > 0) {
+        // Innate passives (permanent statuses): applied once, here; death keeps them, despawn removes them.
+        const passiveCtx = createEffectContext(world, services.stats, e, { kind: 'passive', id: def.id }, progress.levelOf(e));
+        for (const id of def.passives) services.statuses.apply(e, id, passiveCtx, ctx.tick);
+      }
       return e;
     },
 

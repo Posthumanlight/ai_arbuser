@@ -10,8 +10,8 @@ export function serverUrl(): string {
 }
 
 /** The only module that talks to Colyseus (client.md). */
-export async function joinMatch(o: { sandbox?: boolean } = {}, url = serverUrl()): Promise<Room> {
+export async function joinMatch(o: { sandbox?: boolean; hero?: string } = {}, url = serverUrl()): Promise<Room> {
   const client = new Client(url);
   // `sandbox` is a room filter on the server: free-play rooms and match rooms never mix.
-  return client.joinOrCreate(MATCH_ROOM, joinOptions(o.sandbox === true));
+  return client.joinOrCreate(MATCH_ROOM, joinOptions(o.sandbox === true, o.hero));
 }

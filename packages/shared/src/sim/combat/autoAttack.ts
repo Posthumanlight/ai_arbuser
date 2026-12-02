@@ -6,6 +6,7 @@ import { createEffectContext, unitLevel } from '../effects/context';
 import type { DamageEffect } from '../effects/types';
 import { issueFollow, issueMoveTo, stopMoving } from '../intents/goals';
 import { TICK_RATE } from '../phases';
+import { ForcedMotion } from '../movement/forcedMotion';
 import { canInteract } from '../targeting/canInteract';
 import { selectTargets, type TargetQuery } from '../targeting/selectTargets';
 import type { ZoneId } from '../../data/maps/types';
@@ -46,6 +47,15 @@ export function cancelAttack(s: AttackStateData): void {
   s.auto = false;
   s.moveTo = null;
   if (s.phase === 'windup') s.phase = 'idle';
+}
+
+/**
+ * Effect `resetAttack` (resolved in `effects`, after `combat`): a swing in recovery ends now and the next
+ * swing may start at the next combat phase. A windup in progress is that next swing already, so it is kept.
+ */
+export function resetAttack(s: AttackStateData, tick: number): void {
+  if (s.phase === 'recovery') s.phase = 'idle';
+  if (s.readyAt > tick) s.readyAt = tick;
 }
 
 const ENEMY: TargetFilter = { team: 'enemy' };
@@ -101,9 +111,15 @@ export function createAutoAttackSystem(): System {
     phase: 'combat',
     run(world, ctx) {
       const tick = ctx.tick;
+      const anyForced = world.query(ForcedMotion).entities.length > 0;
       for (const e of world.query(AutoAttack, AttackState, Position).entities) {
         const s = world.getOrThrow(e, AttackState);
         if (!isActive(world, e)) continue;
+        if (anyForced && world.has(e, ForcedMotion)) {
+          // Swings are suspended during forced motion; the target and orders are kept for after it.
+          if (s.phase === 'windup') s.phase = 'idle';
+          continue;
+        }
         if (s.phase === 'recovery' && tick >= s.phaseEndsAt) s.phase = 'idle';
         if (s.target !== null && !valid(world, ctx, e, s.target)) {
           s.target = null;

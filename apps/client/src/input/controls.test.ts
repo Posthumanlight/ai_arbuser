@@ -65,6 +65,7 @@ describe('ability drag/cancel/tap', () => {
     if (up.kind === 'cast') {
       expect(up.dirX).toBeCloseTo(0.6, 9);
       expect(up.dirY).toBeCloseTo(-0.8, 9);
+      expect([up.dx, up.dy]).toEqual([30, -40]); // the raw drag: a point ability's distance comes from its length
     }
   });
 

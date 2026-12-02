@@ -2,9 +2,22 @@ import type { Scalar } from '../../data/scalar';
 import type { EffectDef } from '../effects/types';
 import type { TargetFilter } from '../targeting/types';
 
-/** Hero slots P (passive), Q, W, E, R. M4 uses Q only. */
+/** Hero slots P (passive), Q, W, E, R. */
 export type AbilitySlot = 'P' | 'Q' | 'W' | 'E' | 'R';
 export const ABILITY_SLOTS: readonly AbilitySlot[] = ['P', 'Q', 'W', 'E', 'R'];
+
+/**
+ * The slots a cast may name (and that have a cooldown): every slot but the passive P. A passive is a permanent
+ * status (`UnitDef.passives`), never cast: parseCast drops a P cast, validateCast rejects it, the registry
+ * refuses an ability in P and `reduceCooldown` on P.
+ */
+export const CASTABLE_SLOTS: readonly AbilitySlot[] = ABILITY_SLOTS.filter((s) => s !== 'P');
+const CASTABLE: ReadonlySet<string> = new Set(CASTABLE_SLOTS);
+
+/** Whether `slot` (any string, e.g. client input) is a castable slot. */
+export function isCastableSlot(slot: string): slot is AbilitySlot {
+  return CASTABLE.has(slot);
+}
 
 export type TargetingDef =
   | { readonly kind: 'none' }

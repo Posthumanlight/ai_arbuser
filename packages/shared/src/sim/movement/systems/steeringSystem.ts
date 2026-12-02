@@ -17,6 +17,7 @@ import {
 } from '../kernel';
 import { createWorldEnv } from '../kernel/worldEnv';
 import { isActive } from '../../combat/life';
+import { ForcedMotion } from '../forcedMotion';
 
 const NEIGHBOUR_CAPACITY = 64;
 const NO_POINTS: readonly Vec2[] = [];
@@ -65,9 +66,11 @@ export function createSteeringSystem(): System {
       }
       const stats = ctx.services.stats;
       maxSpeed = stats.maxMoveSpeed();
+      const anyForced = world.query(ForcedMotion).entities.length > 0;
       for (const e of world.query(Motion, Position, Stats).entities) {
         const m = world.getOrThrow(e, Motion);
-        const goal = isActive(world, e) ? m.goal : null;
+        // Forced motion (a dash) suspends steering; the goal is kept and resumes after it.
+        const goal = isActive(world, e) && !(anyForced && world.has(e, ForcedMotion)) ? m.goal : null;
         if (!goal) {
           m.vx = 0;
           m.vy = 0;

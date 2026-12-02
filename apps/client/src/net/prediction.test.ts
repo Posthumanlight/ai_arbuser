@@ -9,7 +9,10 @@ import {
   Dead,
   CHASER_UNIT,
   CcFlags,
+  DashView,
+  INNAE_UNIT,
   STATUS_DEFS,
+  type AbilitySlot,
   type StatusDef,
   type UnitDef,
   createEffectContext,
@@ -108,20 +111,24 @@ const toIntent = (frame: MoveInputLike, track: { stickHeld: boolean; lastClickSe
  * 75 ms each way, one input frame consumed per 50 ms server tick (backlog collapsed like MatchRoom),
  * every patch carrying the ack. Time advances in 1 ms steps; the client renders at 60 fps.
  */
-function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: readonly StatusDef[] } = {}) {
+function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: readonly StatusDef[]; hero?: UnitDef } = {}) {
   const withStats = o.stats ?? true;
   const sim = createSimulation({
     seed: 1,
     data: buildRegistry({ units: [...UNIT_DEFS, ...(o.units ?? [])], map: ARENA_MAP, ...(o.statuses ? { statuses: [...STATUS_DEFS, ...o.statuses] } : {}) }),
   });
   const spawn = ARENA_MAP.zones.find((z) => z.id === 'arena')!.spawnPoints[0]!; // (4, 0): open ground toward the centre
-  const unit = sim.spawnUnit(DUMMY_UNIT.id, { at: spawn, zone: 'arena', team: 'team1', owner: ME });
+  const heroDef = o.hero ?? DUMMY_UNIT;
+  const unit = sim.spawnUnit(heroDef.id, { at: spawn, zone: 'arena', team: 'team1', owner: ME });
   const pos = () => sim.world.getOrThrow(unit, Position);
   const id = String(unit);
 
   let now = 0;
   const toServer: { at: number; frame: MoveInputLike }[] = [];
-  const toClient: { at: number; ack: number; tick: number; x: number; y: number; moveSpeed: number; dead: number | null; others: [string, number, number, { targetable: boolean; phasing: boolean } | null][] }[] = [];
+  type DashWire = { toX: number; toY: number; speed: number; startTick: number };
+  const toClient: { at: number; ack: number; tick: number; x: number; y: number; moveSpeed: number; dead: number | null; dash: DashWire | null; others: [string, number, number, { targetable: boolean; phasing: boolean } | null][] }[] = [];
+  /** Message commands (casts) that reached the server; they join the next tick's inbox after the movement frame, like MatchRoom. */
+  const commands: Intent[] = [];
   /** Other units mirrored like the real client does (latest server positions). */
   const others = new Map<string, EntityId>();
   const speed = () => sim.world.getOrThrow(unit, UnitStats).moveSpeed;
@@ -135,10 +142,10 @@ function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: re
   mirror.addEntity(id);
   mirror.setComponent(id, 'position', { x: quantize(pos().x), y: quantize(pos().y) });
   mirror.setComponent(id, 'facing', { angle: 0 });
-  mirror.setComponent(id, 'collider', { radius: DUMMY_UNIT.radius });
+  mirror.setComponent(id, 'collider', { radius: heroDef.radius });
   mirror.setComponent(id, 'zone', { zone: 'arena' });
   mirror.setComponent(id, 'owner', { player: ME });
-  mirror.setComponent(id, 'unitKind', { kind: 'hero', defId: DUMMY_UNIT.id });
+  mirror.setComponent(id, 'unitKind', { kind: 'hero', defId: heroDef.id });
   if (withStats) mirror.setComponent(id, 'unitStats', { maxHp: 600, moveSpeed: speed(), attackRange: 1.5 });
   mirror.commit(sim.tick, null);
 
@@ -157,6 +164,7 @@ function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: re
       const intent = toIntent(frame, track);
       if (intent) inbox.push({ player: ME, seq: consumed, intent });
     }
+    for (const c of commands.splice(0)) inbox.push({ player: ME, seq: consumed, intent: c });
     sim.step(inbox);
     const snap: [string, number, number, { targetable: boolean; phasing: boolean } | null][] = [];
     for (const [oid, oe] of others) {
@@ -164,13 +172,17 @@ function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: re
       const cc = sim.world.get(oe, CcFlags);
       if (op) snap.push([oid, op.x, op.y, cc ? { targetable: cc.targetable, phasing: cc.phasing } : null]);
     }
-    toClient.push({ at: now + ONE_WAY_MS, ack: consumed, tick: sim.tick, x: pos().x, y: pos().y, moveSpeed: speed(), dead: sim.world.get(unit, Dead)?.respawnAt ?? null, others: snap });
+    const dv = sim.world.get(unit, DashView);
+    const dash = dv ? { toX: Math.fround(dv.toX), toY: Math.fround(dv.toY), speed: Math.fround(dv.speed), startTick: dv.startTick } : null;
+    toClient.push({ at: now + ONE_WAY_MS, ack: consumed, tick: sim.tick, x: pos().x, y: pos().y, moveSpeed: speed(), dead: sim.world.get(unit, Dead)?.respawnAt ?? null, dash, others: snap });
   };
 
   let nextFrame = FRAME_MS;
   let framesRun = 0;
+  const pendingCasts: (() => void)[] = [];
   const advance = (): void => {
     now += 1;
+    for (const d of pendingCasts.splice(0)) d();
     while (toServer.length > 0 && toServer[0]!.at <= now) queue.push(toServer.shift()!.frame);
     while (toClient.length > 0 && toClient[0]!.at <= now) {
       const p = toClient.shift()!;
@@ -178,6 +190,8 @@ function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: re
       if (withStats) mirror.setComponent(id, 'unitStats', { moveSpeed: Math.fround(p.moveSpeed) });
       if (p.dead !== null) mirror.setComponent(id, 'dead', { respawnAt: p.dead });
       else mirror.clearComponent(id, 'dead');
+      if (p.dash) mirror.setComponent(id, 'dashView', p.dash);
+      else mirror.clearComponent(id, 'dashView');
       for (const [oid, ox, oy, cc] of p.others) {
         mirror.setComponent(oid, 'position', { x: quantize(ox), y: quantize(oy) });
         if (cc) mirror.setComponent(oid, 'ccFlags', cc);
@@ -232,7 +246,16 @@ function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: re
       { type: 'damage', damageType: 'true', amount: { base: 1e6 } },
       createEffectContext(sim.world, sim.stats, killer, { kind: 'attack', id: 'test' }, 1, { target: unit }),
     );
-  return { sim, unit, spawnEnemy, kill, prediction, input, run, frames, pose, server, collapses: () => collapses, nudgeServer: (dx: number, dy: number) => ((pos().x += dx), (pos().y += dy)) };
+  /** A cast message from this client, arriving at the server ONE_WAY_MS from now (CastSender is a plain message). */
+  const castOnServer = (slot: AbilitySlot, x: number, y: number): void => {
+    const at = now + ONE_WAY_MS;
+    const deliver = (): void => {
+      if (now < at) return void pendingCasts.push(deliver);
+      commands.push({ type: 'cast', slot, x, y });
+    };
+    pendingCasts.push(deliver);
+  };
+  return { sim, unit, spawnEnemy, kill, prediction, input, run, frames, pose, server, castOnServer, now: () => now, collapses: () => collapses, nudgeServer: (dx: number, dy: number) => ((pos().x += dx), (pos().y += dy)) };
 }
 
 const dist = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
@@ -450,6 +473,68 @@ describe('Prediction with status flags (M7)', () => {
     expect(dist(stopped, enemyAt)).toBeGreaterThan(4); // the chase ended well short of the target
     h.run(500);
     expect(dist(h.server(), stopped)).toBeLessThan(1e-9);
+    expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.05);
+  });
+});
+
+describe('Prediction follows a synced dash (M7 DashView)', () => {
+  /** Runs `ms`, recording the rendered pose and the server's true position each frame. */
+  const trace = (h: ReturnType<typeof harness>, ms: number) => {
+    const out: { t: number; pose: Vec2; server: Vec2 }[] = [];
+    h.run(ms, () => out.push({ t: h.now(), pose: h.pose(), server: h.server() }));
+    return out;
+  };
+
+  it('the predicted dash runs ahead of the server (no wait for the patches), then converges (≤ 0.05)', () => {
+    const h = harness({ hero: INNAE_UNIT });
+    h.run(500);
+    const start = h.server();
+    h.castOnServer('Q', start.x - 6, start.y);
+    const tr = trace(h, 1500);
+    const end = h.server();
+    expect(dist(end, start)).toBeGreaterThan(3); // it dashed
+    const serverAt = tr.find((f) => dist(f.server, end) <= 0.05)!.t;
+    const poseAt = tr.find((f) => dist(f.pose, end) <= 0.05)!.t;
+    // Followed from DashView.startTick with stepDash, the own hero lands before the server does
+    // (it runs ahead by the input lead); without it, the pose would trail the server by the latency.
+    expect(poseAt).toBeLessThan(serverAt);
+    let maxStep = 0;
+    for (let i = 1; i < tr.length; i++) maxStep = Math.max(maxStep, dist(tr[i]!.pose, tr[i - 1]!.pose));
+    expect(maxStep).toBeLessThan(1.5); // ~0.37 per frame at 22 u/s, plus the blended catch-up: no snap
+    expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.05);
+  });
+
+  it('walking with the stick held: no walking during the dash (no snap back), walking resumes after, converges (≤ 0.05)', () => {
+    const h = harness({ hero: INNAE_UNIT });
+    h.run(500);
+    h.prediction.sender.setStick(0, 1); // +y
+    h.run(300);
+    const start = h.server();
+    h.castOnServer('Q', start.x - 6, start.y);
+    const tr = trace(h, 900);
+    // While both the prediction and the server are mid-dash, the rendered hero does not walk on with the held
+    // stick (+y) only to be pulled back at the next patch: the dash suspends steering in the prediction too.
+    const endX = tr[tr.length - 1]!.server.x;
+    const dashing = tr.filter((f) => f.pose.x < start.x - 1 && f.pose.x > endX + 0.5 && f.server.x > endX + 0.05);
+    expect(dashing.length).toBeGreaterThan(2);
+    for (let i = 1; i < dashing.length; i++) expect(dashing[i]!.pose.y).toBeLessThanOrEqual(dashing[i - 1]!.pose.y + 0.02);
+    const lastY = h.server().y;
+    h.run(300);
+    expect(h.server().y).toBeGreaterThan(lastY + 1); // the held stick resumes after the dash (server)
+    h.prediction.sender.setStick(0, 0);
+    h.run(1000);
+    expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.05);
+  });
+
+  it('a dash stopped short by static geometry (the zone edge) is predicted to the same stop', () => {
+    const h = harness({ hero: INNAE_UNIT });
+    h.run(300);
+    h.prediction.sender.click(13, 0); // near the arena edge
+    h.run(3000);
+    const start = h.server();
+    h.castOnServer('Q', start.x + 6, start.y);
+    h.run(1500);
+    expect(h.server().x - start.x).toBeLessThan(5.9); // the edge cut it short
     expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.05);
   });
 });

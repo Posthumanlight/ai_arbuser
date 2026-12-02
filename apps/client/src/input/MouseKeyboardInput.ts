@@ -8,8 +8,8 @@ const RIGHT_BUTTON = 2;
 
 /**
  * Desktop mouse (controls-ux.md): right-click picks a ground point (move, or attack the enemy under it),
- * left-click picks a ground point (used by attack-move), and the cursor's ground point is tracked for Q
- * smart-cast. Suppresses the context menu. Deliberately no keyboard movement (M2 owner decision).
+ * left-click picks a ground point (used by attack-move), and the cursor's ground point is tracked for the
+ * Q/W/E/R smart-cast keys. Suppresses the context menu. Deliberately no keyboard movement (M2 owner decision).
  */
 export class MouseKeyboardInput implements InputSource {
   private el: HTMLElement | null = null;

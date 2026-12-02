@@ -1,6 +1,6 @@
 import { defineComponent } from '../../ecs';
 import type { EffectContext } from '../effects/context';
-import type { AbilitySlot } from './types';
+import { ABILITY_SLOTS, type AbilitySlot } from './types';
 
 export interface AbilitySlotState {
   readonly abilityId: string;
@@ -21,7 +21,34 @@ export interface AbilitySetData {
 /** A unit's abilities per slot, with cooldown state (server only; the HUD reads AbilityCooldowns). */
 export const AbilitySet = defineComponent<AbilitySetData>('abilitySet');
 
-/** Synced view of the Q slot for the HUD (cooldown sweep, button state). Other slots join when used. */
-export const AbilityCooldowns = defineComponent<{ qId: string; qReadyAt: number; qStartedAt: number }>('abilityCooldowns', {
-  sync: { fields: { qId: 'str', qReadyAt: 'u32', qStartedAt: 'u32' } },
+type SlotPrefix = Lowercase<AbilitySlot>;
+
+/** Synced cooldown view of every ability slot (`qId`, `qReadyAt`, `qStartedAt`, `wId`, ...), for the HUD sweep and button state. */
+export type AbilityCooldownsData = { [K in SlotPrefix as `${K}Id`]: string } & { [K in SlotPrefix as `${K}ReadyAt` | `${K}StartedAt`]: number };
+
+/** The wire fields of {@link AbilityCooldownsData}, one triple per entry of ABILITY_SLOTS (lowercase slot prefix). */
+export function slotFields(): { readonly [K in keyof AbilityCooldownsData]: 'str' | 'u32' } {
+  const fields: Record<string, 'str' | 'u32'> = {};
+  for (const s of ABILITY_SLOTS) {
+    const k = slotPrefix(s);
+    fields[`${k}Id`] = 'str';
+    fields[`${k}ReadyAt`] = 'u32';
+    fields[`${k}StartedAt`] = 'u32';
+  }
+  return fields as { readonly [K in keyof AbilityCooldownsData]: 'str' | 'u32' };
+}
+
+/** The synced field of `slot` for `part` (`slotField('W', 'ReadyAt')` -> `'wReadyAt'`); the one slot -> field mapping. */
+export function slotField<S extends AbilitySlot, F extends 'Id' | 'ReadyAt' | 'StartedAt'>(slot: S, part: F): `${Lowercase<S>}${F}` {
+  return `${slotPrefix(slot)}${part}` as `${Lowercase<S>}${F}`;
+}
+
+/** The lowercase field prefix of a slot (`'Q'` -> `'q'`). */
+export function slotPrefix(slot: AbilitySlot): SlotPrefix {
+  return slot.toLowerCase() as SlotPrefix;
+}
+
+/** The synced view of a unit's ability slots; the one accessor that writes it is `cooldowns.ts`. */
+export const AbilityCooldowns = defineComponent<AbilityCooldownsData>('abilityCooldowns', {
+  sync: { fields: slotFields() },
 });

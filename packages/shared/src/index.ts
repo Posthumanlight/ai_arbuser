@@ -11,6 +11,8 @@ export { DUMMY_UNIT } from './data/units/dummy';
 export { CHASER_UNIT } from './data/units/chaser';
 export { TRAINING_POST_UNIT } from './data/units/trainingPost';
 export { UNIT_DEFS } from './data/units';
+export { HERO_DEFS } from './data/heroes';
+export { INNAE_UNIT } from './data/heroes/innae';
 export { buildRegistry, type DataRegistry } from './data/registry';
 
 export * from './sim/components/core';
@@ -43,7 +45,7 @@ export { BOSS_PLACEHOLDER_UNIT } from './data/units/bossPlaceholder';
 export { DEFAULT_HERO_ID } from './data/teams';
 export { MatchState, type MatchPhase } from './sim/match/matchState';
 export { TeamWave, WaveMember, type WaveOutcome } from './sim/match/teamWave';
-export { MatchService } from './sim/match/matchService';
+export { MatchService, type MatchRosters, type RosterEntry } from './sim/match/matchService';
 export { Score, TeamScore } from './sim/match/score';
 export { rankTeams, type TeamStanding } from './sim/match/rankTeams';
 export { ITEM_DEFS } from './data/items';
@@ -77,19 +79,33 @@ export { isActive } from './sim/combat/life';
 export { AttackState, AutoAttack, type AttackStateData } from './sim/combat/autoAttack';
 export { Projectile, ProjectileView, type ProjectileData } from './sim/combat/projectile';
 export { despawnUnit } from './sim/spawn/despawnUnit';
-export type { ApplyStatusEffect, DamageEffect, EffectDef, HealEffect, OriginKind, SelectEffect, SpawnProjectileEffect } from './sim/effects/types';
-export { ABILITY_SLOTS, type AbilityDef, type AbilitySlot, type TargetingDef } from './sim/abilities/types';
-export { AbilityCooldowns, AbilitySet, type AbilitySetData } from './sim/abilities/abilitySet';
+export type {
+  ApplyStatusEffect,
+  DamageEffect,
+  DashEffect,
+  EffectDef,
+  HealEffect,
+  OriginKind,
+  ReduceCooldownEffect,
+  RemoveStatusEffect,
+  ResetAttackEffect,
+  SelectEffect,
+  SpawnProjectileEffect,
+} from './sim/effects/types';
+export { ABILITY_SLOTS, CASTABLE_SLOTS, isCastableSlot, type AbilityDef, type AbilitySlot, type TargetingDef } from './sim/abilities/types';
+export { AbilityCooldowns, AbilitySet, slotField, slotFields, slotPrefix, type AbilityCooldownsData, type AbilitySetData } from './sim/abilities/abilitySet';
 export { validateCast, type CastRejection, type CastView } from './sim/abilities/validateCast';
 export { DEBUG_HURT_FRACTION, DEBUG_MOD_MAX_STACKS, DEBUG_MOD_PRESETS, DEBUG_SOURCE_PREFIX, type DebugModPreset } from './data/debug';
 export { createSimulation, type Simulation, type SimulationOptions, type SpawnOptions, type StepResult } from './sim/simulation';
 export { NavGrid } from './sim/movement/navGrid';
 export { findPath } from './sim/movement/astar';
 export { clampToZone } from './sim/movement/zoneClamp';
-// Movement kernel (pure): the client predictor runs the same steering/avoidance/resolution as the server.
+export { DASH_LEAD_TICKS, DashView, ForcedMotion, type DashViewData, type ForcedMotionData } from './sim/movement/forcedMotion';
+// Movement kernel (pure): the client predictor runs the same steering/avoidance/resolution (and dash step) as the server.
 export {
   avoidance,
   avoidReach,
+  createDashStep,
   createHeading,
   createNeighbourBuf,
   createStepResult,
@@ -98,7 +114,9 @@ export {
   moveTarget,
   NeighbourFill,
   planPath,
+  stepDash,
   steerToPoint,
+  type DashStep,
   type Heading,
   type MovementEnv,
   type NeighbourBuf,

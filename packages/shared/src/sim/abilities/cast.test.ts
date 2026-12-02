@@ -78,6 +78,12 @@ describe('casting (Arc Bolt)', () => {
     expect(validateCast(view, 'Q', 10)).toBe('dead');
   });
 
+  it('the passive slot P is never castable, even when a view reports an ability there', () => {
+    const view: CastView = { active: true, level: 99, canPay: () => true, ability: () => ARC_BOLT, readyAt: () => 0, stat: () => 0, busy: false };
+    expect(validateCast(view, 'Q', 10)).toBeNull();
+    expect(validateCast(view, 'P', 10)).toBe('noAbility');
+  });
+
   it('cast at own position uses the facing', () => {
     const { t, hero } = setup();
     t.sim.world.getOrThrow(hero, Facing).angle = Math.PI / 2;
@@ -91,7 +97,7 @@ describe('casting (Arc Bolt)', () => {
     expect(p.y).toBeGreaterThan(1);
   });
 
-  it('smoke: every ability castable at team levels 1, 5, 20, 40 with finite numbers', () => {
+  it('smoke: every ability castable at team levels 1, 5, 20, 40 (from its unlock level) with finite numbers', () => {
     for (const ability of ABILITY_DEFS) {
       for (const level of [1, 5, 20, 40]) {
         const caster: UnitDef = { ...DUMMY_UNIT, id: `unit.caster-${ability.id}`, abilities: { Q: ability.id } };
@@ -101,7 +107,7 @@ describe('casting (Arc Bolt)', () => {
         const target = t.sim.spawnUnit(POST.id, { at: { x: 4, y: 0 }, zone: 'arena', team: 'enemies' });
         t.intent(P, { type: 'cast', slot: 'Q', x: 4, y: 0 });
         const events = run(t, 20);
-        expect(rejections(events)).toEqual([]);
+        expect(rejections(events)).toEqual(level < (ability.unlockLevel ?? 1) ? ['locked'] : []);
         const hp = t.sim.world.alive(target) ? t.sim.world.getOrThrow(target, Health).hp : 0;
         expect(Number.isFinite(hp)).toBe(true);
         for (const e of events) if (e.type === 'damageDealt') expect(Number.isFinite(e.amount)).toBe(true);

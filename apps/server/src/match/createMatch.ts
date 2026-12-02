@@ -1,9 +1,11 @@
-import { ARENA_MAP, MATCH_MAP, ROUNDS, SYNCED_COMPONENTS, UNIT_DEFS, buildRegistry, createSimulation, type Simulation, type System } from '@arena/shared';
+import { ARENA_MAP, MATCH_MAP, ROUNDS, SYNCED_COMPONENTS, UNIT_DEFS, buildRegistry, createSimulation, type DataRegistry, type Simulation, type System } from '@arena/shared';
 import { buildNetSchemas, type MatchStateLike } from '../sync/buildNetSchemas';
 import { SyncAdapter } from '../sync/SyncAdapter';
 
 export interface Match {
   readonly sim: Simulation;
+  /** The validated content the sim runs on (the room reads the hero roster from it). */
+  readonly data: DataRegistry;
   readonly state: MatchStateLike;
   readonly adapter: SyncAdapter;
 }
@@ -18,5 +20,5 @@ export function createMatch(seed: number, extraSystems: readonly System[] = [], 
   const schemas = buildNetSchemas(SYNCED_COMPONENTS, { filtered: true });
   const state = new schemas.MatchState() as unknown as MatchStateLike;
   const adapter = new SyncAdapter(sim.world, SYNCED_COMPONENTS, schemas, state);
-  return { sim, state, adapter };
+  return { sim, data, state, adapter };
 }

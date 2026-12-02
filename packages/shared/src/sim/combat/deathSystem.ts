@@ -6,11 +6,12 @@ import { secondsToTicks } from '../phases';
 import { despawnUnit } from '../spawn/despawnUnit';
 import { AttackState, cancelAttack } from './autoAttack';
 import { AbilitySet } from '../abilities/abilitySet';
+import { endForcedMotion } from '../movement/forcedMotion';
 
 /**
  * Phase `death`: every `Dying` unit dies (combat.md). Emits `unitDied`.
  * - Heroes become `Dead { respawnAt }` (demo rule until Prep exists): they stay in the world, stopped, and
- *   lose every timed status (permanent passives stay).
+ *   lose every timed status (permanent passives stay) and any forced motion (a dash).
  * - Everything else is removed after RewardService pays its bounty (team XP, gold to the killing hero).
  * DamageService marks a unit `Dying` once, so overkill in one tick still dies (and pays) once.
  */
@@ -34,6 +35,7 @@ export function createDeathSystem(): System {
           world.remove(e, Dying);
           world.add(e, Dead, { respawnAt: ctx.tick + secondsToTicks(RESPAWN_SECONDS) });
           ctx.services.statuses.removeNonPermanent(e, 'death');
+          endForcedMotion(world, e, ctx.tick);
           const m = world.get(e, Motion);
           if (m) {
             m.goal = null;

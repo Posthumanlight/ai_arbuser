@@ -5,6 +5,10 @@ import type { SimContext, System } from '../context';
 import { isActive } from '../combat/life';
 import { selectTargets } from '../targeting/selectTargets';
 import { spawnProjectile } from '../combat/projectile';
+import { AttackState, resetAttack } from '../combat/autoAttack';
+import { reduceSlotCooldown } from '../abilities/cooldowns';
+import { startDash } from '../movement/forcedMotion';
+import { secondsToTicks } from '../phases';
 import type { EffectContext } from './context';
 import { EFFECT_HANDLERS, scalarIn, toQuery, type EffectApi } from './handlers';
 import type { EffectDef } from './types';
@@ -51,6 +55,20 @@ export function createEffectResolveSystem(): System {
     applyStatus(ctx, def) {
       const to = def.to === 'source' ? ctx.source : ctx.target;
       if (to !== undefined) current!.services.statuses.apply(to, def.status, ctx, current!.tick);
+    },
+    removeStatus(ctx, def) {
+      const from = def.to === 'source' ? ctx.source : ctx.target;
+      if (from !== undefined) current!.services.statuses.removeStatus(from, def.status, 'removed');
+    },
+    reduceCooldown(ctx, def) {
+      reduceSlotCooldown(world, ctx.source, def.slot, secondsToTicks(def.seconds), current!.tick);
+    },
+    resetAttack(ctx) {
+      const s = world.get(ctx.source, AttackState);
+      if (s) resetAttack(s, current!.tick);
+    },
+    dash(ctx, def) {
+      startDash(world, ctx, def, scalarIn(ctx, def.range), current!.tick);
     },
     enqueue(def: EffectDef, ctx: EffectContext) {
       current!.services.effects.enqueue(def, ctx);

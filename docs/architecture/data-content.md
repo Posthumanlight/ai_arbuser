@@ -18,15 +18,14 @@ data/
   debug.ts              # dev-only stat presets (haste/surge/slow), hurt fraction
   scalar.ts             # Scalar + evaluateScalar (M4)
   combat.ts             # damage types, RESPAWN_SECONDS, effect depth/budget (M4)
-  abilities/            # AbilityDef data (M4: arcBolt) + index (ABILITY_DEFS)
+  abilities/            # AbilityDef data (M4: arcBolt) + index (ABILITY_DEFS, which also joins each hero's co-located abilities)
   resources/            # ResourceDef data (ADR 0014; none ships yet) + index (RESOURCE_DEFS)
   economy.ts            # ECONOMY: inventory slots, sell ratio, max components, debug gold (M5)
   items/                # ItemDef data (M5: components.ts, advanced.ts) + index (ITEM_DEFS, shop order)
-  statuses/             # StatusDef data (M5: cinderBurn, cinderCodexPassive) + index (STATUS_DEFS)
+  statuses/             # StatusDef data (M5: cinderBurn, cinderCodexPassive) + index (STATUS_DEFS, which also joins each hero's co-located statuses)
   heroes/
-    runeguard.ts        # hero def + its abilities + its statuses (co-located)
-    voltshot.ts
-    index.ts            # explicit list of heroes (no glob magic)
+    innae.ts            # M7: hero def + its abilities + its statuses (co-located; INNAE_ABILITIES / INNAE_STATUSES)
+    index.ts            # explicit list of heroes (HERO_DEFS, no glob magic)
   creeps/  bosses/                      # planned; shared statuses (stun, slow, …) join statuses/
   rounds.ts  waves.ts  duels.ts  score.ts  progression.ts  scaling.ts   # rounds: chunk lists; waves: chunk release + timers; duels: team-fight rules
   visuals.ts            # visualId → GLB path, skeleton family, clip metadata (loop, hitTime) — ADR 0012
@@ -89,7 +88,8 @@ evaluateScalar(s, { level, stats }): number
    - Every referenced id exists (statuses in `applyStatus`, abilities in items and AI, visuals, creeps in rounds).
    - A Scalar that decreases with level (`perLevel < 0`) has a `min`. Cooldowns, durations and ranges stay positive at levels 1–100 (sampled).
    - No status applies itself in its own `onApply` trigger without `maxDepth`. Trigger cycles are detected with a graph check.
-   - Every hero has Q, W, E, R and a passive. R has `unlockLevel`. Every boss phase threshold is in decreasing order.
+   - *Planned:* every hero has Q, W, E, R and a passive; R has `unlockLevel`. *As built (M7):* a unit's `abilities` may name only the castable slots Q, W, E, R (`CASTABLE_SLOTS`): slot P holds no ability, because a passive is a permanent status listed in `UnitDef.passives`, and every id there must be a known **permanent** status.
+   - Targeting kinds a slot may use: `point` (clamped to `range`), `direction`, `none` (aim ignored) and `unit`. `unlockLevel` is a team level. The synced cooldown fields per slot are generated from `ABILITY_SLOTS`, so a data change never needs a schema edit. Every boss phase threshold is in decreasing order.
    - Every number is finite and inside the stat clamps.
 3. Expose a read-only `DataRegistry` interface:
 
@@ -112,8 +112,9 @@ The client uses the same registry for tooltips, ranges and aim indicators, so it
 ## Adding content (recipes)
 
 **New hero:**
-1. Create `data/heroes/<hero>.ts`: the hero def (base stats, growth, attack type, abilities, passive status) plus its abilities and statuses.
-2. Add the hero to `heroes/index.ts`.
+0. A hero is a `UnitDef` with `selectable: true` (registry check: kind `hero`); `registry.heroes()` lists them in data order for hero select. `UNIT_DEFS` includes `HERO_DEFS`.
+1. Create `data/heroes/<hero>.ts`: the hero def (base stats, growth, attack type, `abilities` per castable slot, `passives`: its permanent passive statuses) plus its abilities and statuses. `spawnUnit` applies the passives (trace root `passive:<unit id>`); being permanent, they survive death and revive.
+2. Add the hero to `heroes/index.ts`, and its abilities and statuses to `ABILITY_DEFS` / `STATUS_DEFS` (M7 example: `data/heroes/innae.ts`, scenarios in `innae.scenario.test.ts`).
 3. Add a visual: a GLB with provenance ([rendering-animation](systems/rendering-animation.md)) or a procedural recipe.
 4. Run `npm test`. Data validation and the hero smoke scenario run automatically for every hero.
 

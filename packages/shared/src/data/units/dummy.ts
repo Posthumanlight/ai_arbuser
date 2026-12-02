@@ -3,8 +3,10 @@ import type { UnitDef } from './types';
 /** M1 placeholder hero. Draft values. */
 export const DUMMY_UNIT: UnitDef = {
   id: 'unit.dummy',
+  name: 'Placeholder',
   kind: 'hero',
   radius: 0.5,
+  selectable: true,
   stats: {
     base: {
       maxHp: 600,

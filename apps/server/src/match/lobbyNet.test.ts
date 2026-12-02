@@ -106,3 +106,85 @@ describe('lobby over the network', () => {
     expect(matchPhase(room.state)).toBe('sandbox');
   });
 });
+
+describe('hero select over the network', () => {
+  const defOf = (state: unknown, sessionId: string) => heroOf(state, sessionId)?.unitKind?.defId;
+
+  it('the picked hero spawns; a player who picks none gets the default; duplicates are allowed', async () => {
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const a = await colyseus.connectTo(room);
+    const b = await colyseus.connectTo(room);
+    const c = await colyseus.connectTo(room);
+    const states: { slots: string[]; heroes: string[]; host: string; phase: string }[] = [];
+    a.onMessage(SERVER_MSG.lobbyState, (m: { slots: string[]; heroes: string[]; host: string; phase: string }) => states.push(m));
+    await ticks(room, 1);
+    a.send(LOBBY_MSG.pick, { slot: 0 });
+    b.send(LOBBY_MSG.pick, { slot: 1 });
+    c.send(LOBBY_MSG.pick, { slot: 2 });
+    a.send(LOBBY_MSG.hero, { heroId: 'unit.innae' });
+    c.send(LOBBY_MSG.hero, { heroId: 'unit.innae' });
+    await until(room, () => states.at(-1)?.heroes[2] === 'unit.innae' && states.at(-1)?.slots[2] === c.sessionId);
+    expect(states.at(-1)!.heroes.slice(0, 3)).toEqual(['unit.innae', 'unit.dummy', 'unit.innae']);
+    a.send(LOBBY_MSG.start, {});
+    await until(room, () => [a, b, c].every((x) => heroOf(room.state, x.sessionId) !== undefined));
+    expect(defOf(room.state, a.sessionId)).toBe('unit.innae');
+    expect(defOf(room.state, b.sessionId)).toBe('unit.dummy');
+    expect(defOf(room.state, c.sessionId)).toBe('unit.innae');
+  });
+
+  it('a malformed or unknown lobby:hero is dropped without a disconnect and changes nothing', async () => {
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const a = await colyseus.connectTo(room);
+    await ticks(room, 1);
+    a.send(LOBBY_MSG.pick, { slot: 0 });
+    const before = room.droppedMessages;
+    a.send(LOBBY_MSG.hero, {});
+    a.send(LOBBY_MSG.hero, { heroId: 7 });
+    a.send(LOBBY_MSG.hero, { heroId: 'unit.nope' });
+    a.send(LOBBY_MSG.hero, { heroId: 'unit.chaser' });
+    await until(room, () => room.droppedMessages - before >= 4);
+    expect(room.droppedMessages - before).toBe(4);
+    expect(room.clients.length).toBe(1);
+    a.send(LOBBY_MSG.start, {});
+    await until(room, () => heroOf(room.state, a.sessionId) !== undefined);
+    expect(defOf(room.state, a.sessionId)).toBe('unit.dummy');
+  });
+
+  it('a hero change after the match has started is ignored', async () => {
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, {});
+    const a = await colyseus.connectTo(room);
+    await ticks(room, 1);
+    a.send(LOBBY_MSG.pick, { slot: 0 });
+    await ticks(room, 2);
+    a.send(LOBBY_MSG.start, {});
+    await until(room, () => heroOf(room.state, a.sessionId) !== undefined);
+    const before = room.droppedMessages;
+    a.send(LOBBY_MSG.hero, { heroId: 'unit.innae' });
+    await ticks(room, 4);
+    expect(defOf(room.state, a.sessionId)).toBe('unit.dummy');
+    expect(room.clients.length).toBe(1);
+    expect(room.droppedMessages).toBe(before);
+  });
+
+  it('the sandbox hero option spawns that hero; an invalid or missing one falls back to the default', async () => {
+    const room = await colyseus.createRoom<MatchRoom>(MATCH_ROOM, { sandbox: true });
+    const a = await colyseus.connectTo(room, { sandbox: true, hero: 'unit.innae' });
+    const b = await colyseus.connectTo(room, { sandbox: true, hero: 'unit.nope' });
+    const c = await colyseus.connectTo(room, joinOptions(true));
+    const d = await colyseus.connectTo(room, { sandbox: true, hero: 42 });
+    await until(room, () => [a, b, c, d].every((x) => heroOf(room.state, x.sessionId) !== undefined));
+    expect(defOf(room.state, a.sessionId)).toBe('unit.innae');
+    expect(defOf(room.state, b.sessionId)).toBe('unit.dummy');
+    expect(defOf(room.state, c.sessionId)).toBe('unit.dummy');
+    expect(defOf(room.state, d.sessionId)).toBe('unit.dummy');
+  });
+
+  it('joinOptions carries the hero but never splits matchmaking', async () => {
+    expect(joinOptions(true)).toEqual({ sandbox: true });
+    expect(joinOptions(true, 'unit.innae')).toEqual({ sandbox: true, hero: 'unit.innae' });
+    const first = await colyseus.sdk.joinOrCreate(MATCH_ROOM, joinOptions(true, 'unit.innae'));
+    const second = await colyseus.sdk.joinOrCreate(MATCH_ROOM, joinOptions(true));
+    expect(second.roomId).toBe(first.roomId);
+    for (const r of [first, second]) await r.leave();
+  });
+});

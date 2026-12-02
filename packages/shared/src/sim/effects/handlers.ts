@@ -5,7 +5,16 @@ import { statIndex, type StatKey } from '../stats/stats';
 import type { TargetQuery } from '../targeting/selectTargets';
 import type { TargetSelector } from '../targeting/types';
 import type { EffectContext } from './context';
-import type { ApplyStatusEffect, DamageEffect, EffectDef, HealEffect, SpawnProjectileEffect } from './types';
+import type {
+  ApplyStatusEffect,
+  DamageEffect,
+  DashEffect,
+  EffectDef,
+  HealEffect,
+  ReduceCooldownEffect,
+  RemoveStatusEffect,
+  SpawnProjectileEffect,
+} from './types';
 
 /** What effect handlers may do (ISP): they never touch the World directly. */
 export interface EffectApi {
@@ -18,6 +27,14 @@ export interface EffectApi {
   spawnProjectile(ctx: EffectContext, def: SpawnProjectileEffect): void;
   /** Puts `def.status` on `ctx.target` or `ctx.source` (per `def.to`). */
   applyStatus(ctx: EffectContext, def: ApplyStatusEffect): void;
+  /** Removes one instance of `def.status` from `ctx.target` or `ctx.source` (per `def.to`). */
+  removeStatus(ctx: EffectContext, def: RemoveStatusEffect): void;
+  /** Shortens the cooldown of `def.slot` on `ctx.source` (the one cooldown accessor, clamped at now). */
+  reduceCooldown(ctx: EffectContext, def: ReduceCooldownEffect): void;
+  /** Ends the source's swing recovery: its next auto-attack may start at once. */
+  resetAttack(ctx: EffectContext): void;
+  /** Starts a forced motion of `ctx.source` toward `ctx.point`, clamped to the dash range. */
+  dash(ctx: EffectContext, def: DashEffect): void;
   enqueue(def: EffectDef, ctx: EffectContext): void;
 }
 
@@ -69,6 +86,18 @@ export const EFFECT_HANDLERS: { readonly [K in EffectDef['type']]: Handler<K> } 
   },
   applyStatus(def, ctx, api) {
     api.applyStatus(ctx, def);
+  },
+  removeStatus(def, ctx, api) {
+    api.removeStatus(ctx, def);
+  },
+  reduceCooldown(def, ctx, api) {
+    api.reduceCooldown(ctx, def);
+  },
+  resetAttack(_def, ctx, api) {
+    api.resetAttack(ctx);
+  },
+  dash(def, ctx, api) {
+    api.dash(ctx, def);
   },
   select(def, ctx, api) {
     const n = api.select(ctx, def.selector, selected);

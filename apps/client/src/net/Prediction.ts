@@ -1,8 +1,9 @@
-import { ARENA_MAP, DT, type ArenaMapDef, TICK_RATE, canFollow, countTargets, type EntityId, type MoveInputLike, type MovementEnv, type NavGrid, type TargetQuery, type TeamId, type Vec2, type ZoneId } from '@arena/shared';
+import { ARENA_MAP, DT, type ArenaMapDef, TICK_RATE, canFollow, countTargets, type DashViewData, type EntityId, type MoveInputLike, type MovementEnv, type NavGrid, type TargetQuery, type TeamId, type Vec2, type ZoneId } from '@arena/shared';
 import { createMirrorTargetEnv } from './mirrorTargetEnv';
 import { SimReconciler, type InputHandle } from '@colyseus/sdk';
 import { MoveInputSender } from './MoveInputSender';
 import { copyHeroControl, createHeroControl, createPredictedHero, HeroStepper, type HeroControl, type PredictedHero } from './predictHero';
+import { readDashView, resetDashTrack } from './predictDash';
 import type { MirrorEntity, StateMirror } from './StateMirror';
 
 /** One fixed sim step; given to SimReconciler explicitly (the handle advertises no patchRate). */
@@ -61,6 +62,7 @@ export class Prediction {
   private readonly ringSeq = new Int32Array(CONTROL_RING).fill(-1);
   private readonly pose: Pose = { x: 0, y: 0 };
   private readonly out: Vec2 = { x: 0, y: 0 };
+  private readonly dash: DashViewData = { toX: 0, toY: 0, speed: 0, startTick: 0 };
   private acc = 0;
   private lastFrame = -1;
   private lastEarlyAt = -Infinity;
@@ -219,7 +221,9 @@ export class Prediction {
       smoothMs: PREDICTION_SMOOTH_MS,
       snap: PREDICTION_SNAP_DISTANCE,
       step: (ctx, w, frame) => {
-        this.stepper.step(w.hero, frame, ctx.dt, ctx);
+        // Input seq → server tick: the latest patch's tick processed the acked seq, one frame per tick since.
+        const serverTick = ctx.tick + this.mirror.tick - this.input.lastProcessed;
+        this.stepper.step(w.hero, frame, ctx.dt, ctx, readDashView(this.ownEntity()?.components, this.dash), serverTick);
         const slot = ctx.tick % CONTROL_RING;
         copyHeroControl(w.hero, this.ring[slot]!);
         this.ringSeq[slot] = ctx.tick;
@@ -263,6 +267,7 @@ export class Prediction {
     h.speed = (c.unitStats as { moveSpeed?: number } | undefined)?.moveSpeed ?? 0;
     h.attackRange = (c.unitStats as { attackRange?: number } | undefined)?.attackRange ?? 0;
     h.dead = c.dead !== undefined;
+    resetDashTrack(h); // the truth is from the latest patch: a dash still in its dashView is re-run by the replay
     this.stepper.setMaxNeighbourSpeed(this.maxMirroredSpeed());
   }
 

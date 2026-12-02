@@ -36,8 +36,11 @@ export interface ApplyStatusEffect {
   readonly to?: 'target' | 'source';
 }
 
-/** What started an effect chain step: an ability, an auto-attack, a trigger, a status pulse or a held item. */
-export type OriginKind = 'ability' | 'attack' | 'trigger' | 'status' | 'item' | 'vamp';
+/**
+ * What started an effect chain step: an ability, an auto-attack, a trigger, a status pulse, a held item, a
+ * vampirism heal, or a unit's innate passive (`UnitDef.passives`, applied at spawn).
+ */
+export type OriginKind = 'ability' | 'attack' | 'trigger' | 'status' | 'item' | 'vamp' | 'passive';
 
 /** Effect `select`: run `effects` once per selected unit (with that unit as the target). */
 export interface SelectEffect {

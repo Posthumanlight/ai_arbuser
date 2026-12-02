@@ -50,6 +50,8 @@ export const HERO_TRACE_LIMIT = 5;
 export const LOBBY_MSG = {
   /** `{ slot }`: take a team slot (0..11; team = floor(slot / 3)). */
   pick: 'lobby:pick',
+  /** `{ heroId }`: choose a hero (any selectable one; duplicates allowed). Only while the lobby waits. */
+  hero: 'lobby:hero',
   /** `{}`: the host starts the match. */
   start: 'lobby:start',
 } as const;
@@ -68,7 +70,7 @@ export const GAME_MSG = {
 export const SERVER_MSG = {
   /** `{ reason }` (a ShopRejection): the client's own buy/sell was refused. */
   shopRejected: 'shop:rejected',
-  /** `{ slots, host, phase }`: the lobby (slots hold session ids, '' = free; phase waiting | playing | sandbox). */
+  /** `{ slots, heroes, host, phase }`: the lobby (slots hold session ids, '' = free; `heroes` is the hero id per slot; phase waiting | playing | sandbox). */
   lobbyState: 'lobby:state',
 } as const;
 
@@ -84,9 +86,10 @@ export const DEBUG_MAX_CHASERS = 200;
 /**
  * Options for joining the match room (client and tests share it). Matchmaking filters on `sandbox`, and Colyseus
  * only filters on keys that are present, so the value is always explicit: `{}` would match sandbox rooms too.
+ * `hero` (sandbox only: the hero to play) is not a filter key, so it never splits matchmaking.
  */
-export function joinOptions(sandbox: boolean): { sandbox: boolean } {
-  return { sandbox };
+export function joinOptions(sandbox: boolean, hero?: string): { sandbox: boolean; hero?: string } {
+  return hero === undefined ? { sandbox } : { sandbox, hero };
 }
 
 /** Colyseus room name for a match. */

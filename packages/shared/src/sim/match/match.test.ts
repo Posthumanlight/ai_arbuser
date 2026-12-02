@@ -3,8 +3,10 @@ import type { EntityId } from '../../ecs';
 import { MATCH_MAP } from '../../data/maps/match';
 import type { RoundDef } from '../../data/rounds';
 import { WAVES } from '../../data/waves';
+import { INNAE_UNIT } from '../../data/heroes/innae';
+import { DEFAULT_HERO_ID } from '../../data/teams';
 import { createTestWorld, type TestWorld } from '../../testing/createTestWorld';
-import { Dead, Health, Zone } from '../components/core';
+import { Dead, Health, UnitKind, Zone } from '../components/core';
 import { createEffectContext } from '../effects/context';
 import type { SimEvent } from '../events';
 import type { PlayerId } from '../intents/types';
@@ -22,8 +24,8 @@ const small = (final = false): RoundDef => ({
 const TABLE: readonly RoundDef[] = [small(), small(), small(true)];
 
 function rig(): { t: TestWorld; heroes: Map<PlayerId, EntityId> } {
-  const t = createTestWorld({ mode: 'match', map: MATCH_MAP, rounds: TABLE, combat: false });
-  const heroes = t.sim.startMatch({ team1: [P1], team2: [P2] });
+  const t = createTestWorld({ mode: 'match', map: MATCH_MAP, rounds: TABLE, combat: false, units: [INNAE_UNIT] });
+  const heroes = t.sim.startMatch({ team1: [{ player: P1 }], team2: [{ player: P2 }] });
   return { t, heroes };
 }
 const phase = (t: TestWorld) => {
@@ -43,6 +45,27 @@ const clearWaves = (t: TestWorld) => {
   }
 };
 const PREP = secondsToTicks(WAVES.prepSeconds);
+
+describe('startMatch hero select', () => {
+  const defOf = (t: TestWorld, e: EntityId) => t.sim.world.getOrThrow(e, UnitKind).defId;
+  const world = () => createTestWorld({ mode: 'match', map: MATCH_MAP, rounds: TABLE, combat: false, units: [INNAE_UNIT] });
+
+  it('each roster entry spawns its own hero; an entry without a heroId gets the default; duplicates are allowed', () => {
+    const t = world();
+    const heroes = t.sim.startMatch({
+      team1: [{ player: P1, heroId: 'unit.innae' }, { player: P2 }],
+      team2: [{ player: 'p3' as PlayerId, heroId: 'unit.innae' }],
+    });
+    expect(defOf(t, heroes.get(P1)!)).toBe('unit.innae');
+    expect(defOf(t, heroes.get(P2)!)).toBe(DEFAULT_HERO_ID);
+    expect(defOf(t, heroes.get('p3' as PlayerId)!)).toBe('unit.innae');
+  });
+
+  it('an unknown or non-selectable hero id throws', () => {
+    expect(() => world().sim.startMatch({ team1: [{ player: P1, heroId: 'unit.nope' }] })).toThrow(/hero/);
+    expect(() => world().sim.startMatch({ team1: [{ player: P1, heroId: 'unit.chaser' }] })).toThrow(/hero/);
+  });
+});
 
 describe('match director', () => {
   it('startMatch spawns each player in its team arena and enters prep, round 1', () => {

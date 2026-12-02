@@ -21,8 +21,8 @@ function complete(ctx: SimContext, caster: EntityId, abilityId: string, effectCt
 
 /**
  * Phase `casting` (abilities.md): validates the pending cast, pays the resource cost (if any), starts the cooldown
- * (`ceil(ticks × 100 / (100 + abilityHaste))`), aims (direction from the caster to the clicked point, the
- * facing when the point is on the caster; the point clamped to range) and enqueues the ability's effects
+ * (`ceil(ticks × 100 / (100 + abilityHaste))`), aims (`point`/`direction`: from the caster to the clicked point, the
+ * facing when the point is on the caster; a `point` beyond range is clamped to it; `none`: the facing, the aim is ignored) and enqueues the ability's effects
  * with a context snapshotted now. A cast time defers the effects to `endsAt`.
  */
 export function createCastSystem(): System {
@@ -47,8 +47,10 @@ export function createCastSystem(): System {
 
     const p = world.getOrThrow(e, Position);
     const facing = world.get(e, Facing);
-    let dx = x - p.x;
-    let dy = y - p.y;
+    // `none` ignores the aim: it fires along the facing and neither turns nor moves the caster's aim point.
+    const aimed = ability.targeting.kind !== 'none';
+    let dx = aimed ? x - p.x : 0;
+    let dy = aimed ? y - p.y : 0;
     let len = Math.hypot(dx, dy);
     if (!(len > 1e-6)) {
       const a = facing?.angle ?? 0;
@@ -59,8 +61,8 @@ export function createCastSystem(): System {
       dx /= len;
       dy /= len;
     }
-    const reach = ability.targeting.kind === 'none' ? 0 : Math.min(len, evaluateScalar(ability.range, level, stat));
-    if (facing && ability.targeting.kind !== 'none') facing.angle = Math.atan2(dy, dx);
+    const reach = aimed ? Math.min(len, evaluateScalar(ability.range, level, stat)) : 0;
+    if (facing && aimed) facing.angle = Math.atan2(dy, dx);
     const effectCtx = createEffectContext(world, ctx.services.stats, e, { kind: 'ability', id: ability.id }, level, {
       point: { x: p.x + dx * reach, y: p.y + dy * reach },
       dir: { x: dx, y: dy },

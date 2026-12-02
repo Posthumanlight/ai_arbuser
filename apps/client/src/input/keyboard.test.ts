@@ -42,7 +42,7 @@ function setup(opts: { pick?: (at: { x: number; y: number }) => number | null } 
   const detach = attachMoveControls(el as unknown as HTMLElement, () => camera, sender, {
     joystickView: () => NOOP_VIEW,
     pick: opts.pick,
-    cast: (slot, at) => casts.push({ slot, x: at.x, y: at.y }),
+    cast: (slot, at) => casts.push({ slot, x: at?.x ?? NaN, y: at?.y ?? NaN }),
   });
   /** One sim step's worth of sending (the Prediction pacer calls sendStep once per due step). */
   const steps = (n: number) => {
@@ -61,7 +61,7 @@ describe('move controls', () => {
     vi.stubGlobal('window', win);
     vi.stubGlobal('document', doc);
     const { el, frames, steps } = setup();
-    const codes = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyQ', 'KeyB', 'KeyO', 'KeyP'];
+    const codes = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyQ', 'KeyE', 'KeyR', 'KeyB', 'KeyO', 'KeyP'];
     for (const code of codes) {
       for (const target of [el, doc, win]) target.dispatchEvent(key('keydown', code));
       steps(3);
@@ -214,5 +214,48 @@ describe('Q aims at the current cursor ground point', () => {
     win.dispatchEvent(key('keydown', 'KeyQ'));
     expect(casts).toHaveLength(2);
     expect(casts[1]!.x - casts[0]!.x).toBeCloseTo(5, 3);
+  });
+});
+
+describe('ability keys Q/W/E/R (M7)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('Q/W/E/R smart-cast their slot at the cursor; P (passive) casts nothing; none of them sends movement', () => {
+    const win = new EventTarget();
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', new EventTarget());
+    const { el, frames, steps, casts } = setup();
+    el.dispatchEvent(pointer('pointermove', { pointerType: 'mouse', x: W * 0.8, y: H * 0.5 }));
+    for (const code of ['KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyP']) {
+      win.dispatchEvent(key('keydown', code));
+      steps(2);
+      win.dispatchEvent(key('keyup', code));
+      steps(1);
+    }
+    expect(casts.map((c) => c.slot)).toEqual(['Q', 'W', 'E', 'R']);
+    for (const c of casts) expect(c.x).toBeGreaterThan(1); // right of screen centre → +x in the sim
+    expect(frames).toHaveLength(15);
+    for (const f of frames) expect(f).toEqual(ZERO);
+  });
+
+  it('before the mouse has moved over the canvas the key still casts, with no cursor point (aim assist decides)', () => {
+    const win = new EventTarget();
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', new EventTarget());
+    const { casts } = setup();
+    win.dispatchEvent(key('keydown', 'KeyE'));
+    expect(casts).toHaveLength(1);
+    expect(casts[0]!.slot).toBe('E');
+    expect(Number.isNaN(casts[0]!.x)).toBe(true);
+  });
+
+  it('a held key does not repeat the cast; modifier chords are ignored', () => {
+    const win = new EventTarget();
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', new EventTarget());
+    const { casts } = setup();
+    win.dispatchEvent(Object.assign(key('keydown', 'KeyW'), { repeat: true }));
+    win.dispatchEvent(Object.assign(key('keydown', 'KeyR'), { ctrlKey: true }));
+    expect(casts).toHaveLength(0);
   });
 });

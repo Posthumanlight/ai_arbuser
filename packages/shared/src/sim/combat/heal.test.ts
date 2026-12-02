@@ -75,6 +75,40 @@ describe('HealService and vampirism', () => {
     expect(events.find((e) => e.type === 'healed')).toMatchObject({ origin: 'vamp:lifesteal' });
   });
 
+  it('an on-hit proc rooted in an attack (not itself an attack) heals by lifesteal, not abilityVamp', () => {
+    const { t, hero, enemy } = setup();
+    withStat(t, hero, 'lifesteal', 0.2);
+    withStat(t, hero, 'abilityVamp', 0.5);
+    setHp(t, hero, 100);
+    const events = run(t, hero, enemy, HIT, ATTACK, { kind: 'trigger', id: 'status.on-hit', instance: 1 });
+    expect(hp(t, hero)).toBeCloseTo(120, 4);
+    const heals = events.filter((e) => e.type === 'healed');
+    expect(heals).toHaveLength(1);
+    expect(heals[0]).toMatchObject({ origin: 'vamp:lifesteal', trace: 'attack:test > trigger:status.on-hit > vamp:lifesteal' });
+  });
+
+  it('an ability-rooted status pulse heals by abilityVamp only, never lifesteal', () => {
+    const { t, hero, enemy } = setup();
+    withStat(t, hero, 'lifesteal', 0.5);
+    withStat(t, hero, 'abilityVamp', 0.25);
+    setHp(t, hero, 100);
+    const events = run(t, hero, enemy, HIT, ABILITY, { kind: 'status', id: 'status.pulse', instance: 1 });
+    expect(hp(t, hero)).toBeCloseTo(125, 4);
+    const heals = events.filter((e) => e.type === 'healed');
+    expect(heals).toHaveLength(1);
+    expect(heals[0]).toMatchObject({ origin: 'vamp:abilityVamp' });
+  });
+
+  it('an isAttack hit rooted in an ability heals by abilityVamp only (the root decides, never both)', () => {
+    const { t, hero, enemy } = setup();
+    withStat(t, hero, 'lifesteal', 0.5);
+    withStat(t, hero, 'abilityVamp', 0.25);
+    setHp(t, hero, 100);
+    const events = run(t, hero, enemy, ATTACK_HIT, ABILITY);
+    expect(hp(t, hero)).toBeCloseTo(125, 4);
+    expect(events.filter((e) => e.type === 'healed').map((e) => (e as { origin: string }).origin)).toEqual(['vamp:abilityVamp']);
+  });
+
   it('a non-attack, non-ability hit heals nothing', () => {
     const { t, hero, enemy } = setup();
     withStat(t, hero, 'lifesteal', 0.5);

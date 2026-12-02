@@ -5,6 +5,7 @@ import { DUMMY_UNIT } from './units/dummy';
 import { CHASER_UNIT } from './units/chaser';
 import { ARC_BOLT } from './abilities/arcBolt';
 import { STATUS_DEFS } from './statuses';
+import { UNIT_DEFS } from './units';
 
 const withStats = (stats: unknown) => buildRegistry({ units: [{ ...DUMMY_UNIT, id: 'x', stats: stats as never }], map: ARENA_MAP });
 
@@ -26,6 +27,20 @@ describe('buildRegistry stat validation', () => {
 describe('buildRegistry ability validation', () => {
   const build = (units: unknown[], abilities?: unknown[]) =>
     buildRegistry({ units: units as never, map: ARENA_MAP, ...(abilities ? { abilities: abilities as never } : {}) });
+
+  it('an ability in the passive slot P is rejected (passives are statuses)', () => {
+    expect(() => build([{ ...DUMMY_UNIT, id: 'x', abilities: { P: ARC_BOLT.id } }])).toThrow(/slot P/);
+  });
+
+  it('unit passives must be known permanent statuses', () => {
+    const timed = { id: 'status.timed', name: 'Timed', duration: 1, stacking: 'refresh' };
+    const permanent = { id: 'status.perm', name: 'Perm', permanent: true, stacking: 'ignore' };
+    const withPassives = (passives: string[]) =>
+      buildRegistry({ units: [{ ...DUMMY_UNIT, id: 'x', passives }] as never, map: ARENA_MAP, statuses: [...STATUS_DEFS, timed, permanent] as never });
+    expect(() => withPassives(['status.nope'])).toThrow(/unknown passive/);
+    expect(() => withPassives(['status.timed'])).toThrow(/must be permanent/);
+    expect(() => withPassives(['status.perm'])).not.toThrow();
+  });
 
   it('unknown ability id is rejected', () => {
     expect(() => build([{ ...DUMMY_UNIT, id: 'x', abilities: { Q: 'ability.nope' } }])).toThrow(/unknown ability/);
@@ -69,5 +84,34 @@ describe('buildRegistry status validation', () => {
   });
   it('an unknown tag is rejected', () => {
     expect(() => build([status({ tags: ['invisible'] })])).toThrow(/unknown tag/);
+  });
+});
+
+describe('buildRegistry hero roster', () => {
+  const build = (units: unknown[]) => buildRegistry({ units: units as never, map: ARENA_MAP });
+
+  it('heroes() lists the selectable heroes in data order', () => {
+    const second = { ...DUMMY_UNIT, id: 'unit.second', selectable: true };
+    const hidden = { ...DUMMY_UNIT, id: 'unit.hidden', selectable: undefined };
+    const reg = build([second, CHASER_UNIT, hidden, { ...DUMMY_UNIT, selectable: true }]);
+    expect(reg.heroes().map((u) => u.id)).toEqual(['unit.second', DUMMY_UNIT.id]);
+  });
+
+  it('only a hero can be selectable', () => {
+    expect(() => build([{ ...CHASER_UNIT, selectable: true }])).toThrow(/selectable/);
+  });
+
+  it('a selectable hero needs a display name (the lobby hero picker shows it)', () => {
+    expect(() => build([{ ...DUMMY_UNIT, name: undefined }])).toThrow(/name/);
+    expect(() => build([{ ...DUMMY_UNIT, name: ' ' }])).toThrow(/name/);
+  });
+
+  it('the shipped roster is the placeholder hero and Innae, with her draft stats', () => {
+    const reg = buildRegistry({ units: UNIT_DEFS, map: ARENA_MAP });
+    expect(reg.heroes().map((u) => u.id)).toEqual(['unit.dummy', 'unit.innae']);
+    const innae = reg.unit('unit.innae');
+    expect(innae.visual).toBe('placeholder.innae');
+    expect(innae.stats.base).toMatchObject({ maxHp: 640, hpRegen: 3, attackDamage: 58, armor: 24, magicResist: 20, attackSpeed: 0.85, attackRange: 1.4, critMultiplier: 1.75, moveSpeed: 5.2 });
+    expect(innae.stats.growth).toEqual({ maxHp: 90, hpRegen: 0.3, attackDamage: 4, armor: 3.2, magicResist: 1.5 });
   });
 });

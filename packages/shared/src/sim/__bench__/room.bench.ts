@@ -29,8 +29,8 @@ function measure(): { movement: number[]; step: number[] } {
   const before: System = { name: 'RoomProbeBefore', phase: 'ai', run: () => void (m0 = performance.now()) };
   const stop: System = { name: 'RoomProbeStop', phase: 'movement', run: () => void movement.push(performance.now() - m0) };
   const sim = createSimulation({ seed: 1, mode: 'match', data: buildRegistry({ units: UNIT_DEFS, map: MATCH_MAP, rounds: ROUNDS }), extraSystems: [before, stop] });
-  const rosters: Partial<Record<(typeof HERO_TEAMS)[number], PlayerId[]>> = {};
-  for (const team of HERO_TEAMS) rosters[team] = [0, 1, 2].map((i) => `${team}-${i}` as PlayerId);
+  const rosters: Partial<Record<(typeof HERO_TEAMS)[number], { player: PlayerId }[]>> = {};
+  for (const team of HERO_TEAMS) rosters[team] = [0, 1, 2].map((i) => ({ player: `${team}-${i}` as PlayerId }));
   sim.startMatch(rosters);
   HERO_TEAMS.forEach((team, k) => {
     const c = MATCH_LAYOUT.centres[k]!;

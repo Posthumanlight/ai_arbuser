@@ -8,11 +8,19 @@ const who = (id: string) => id.slice(0, 5);
 export interface LobbyScreenProps {
   readonly view: LobbyView;
   readonly pick: (slot: number) => void;
+  /** Choose a hero (`lobby:hero`). */
+  readonly hero: (heroId: string) => void;
   readonly start: () => void;
 }
 
-/** The match lobby (ADR 0013): 4 team columns of 3 slots; tap a free slot to take it; the host starts. Touch-first. */
-export function LobbyScreen({ view, pick, start }: LobbyScreenProps) {
+const slotLabel = (s: LobbyView['teams'][number]['slots'][number]): string => (s.free ? 'Free — tap to join' : `${s.mine ? 'You' : who(s.occupant!)} · ${s.hero ?? ''}`);
+
+/**
+ * The match lobby (ADR 0013): 4 team columns of 3 slots (each held slot shows its hero); tap a free slot
+ * to take it; next to them the hero picker (every selectable hero, mine highlighted); the host starts.
+ * Touch-first: every button is ≥ 44 px.
+ */
+export function LobbyScreen({ view, pick, hero, start }: LobbyScreenProps) {
   return (
     <div
       data-testid="lobby"
@@ -38,11 +46,32 @@ export function LobbyScreen({ view, pick, start }: LobbyScreenProps) {
                   font: HUD_FONT,
                 }}
               >
-                {s.free ? 'Free — tap to join' : s.mine ? 'You' : who(s.occupant!)}
+                {slotLabel(s)}
               </button>
             ))}
           </div>
         ))}
+        <div data-testid="lobby-heroes" style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px', minWidth: '140px', background: HUD_PANEL_BG, border: HUD_BORDER, borderRadius: '10px' }}>
+          <span style={{ color: HUD_ACCENT }}>Hero</span>
+          {view.heroes.map((h) => (
+            <button
+              key={h.id}
+              data-testid={`lobby-hero-${h.id}`}
+              aria-pressed={h.mine}
+              onClick={() => hero(h.id)}
+              style={{
+                minHeight: `${HUD_TOUCH_PX}px`,
+                background: h.mine ? 'rgba(242,181,66,0.25)' : 'transparent',
+                color: HUD_TEXT,
+                border: h.mine ? `2px solid ${HUD_ACCENT}` : HUD_BORDER,
+                borderRadius: '8px',
+                font: HUD_FONT,
+              }}
+            >
+              {h.name}
+            </button>
+          ))}
+        </div>
       </div>
       {view.isHost ? (
         <button

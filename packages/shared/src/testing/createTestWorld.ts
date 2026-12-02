@@ -17,6 +17,7 @@ import type { UnitDef } from '../data/units/types';
 import type { Vec2 } from '../math/vec2';
 import { Position, type TeamId } from '../sim/components/core';
 import type { Intent, PlayerId, QueuedIntent } from '../sim/intents/types';
+import type { System } from '../sim/context';
 import { createSimulation, type Simulation } from '../sim/simulation';
 import { OPEN_ARENA_MAP } from './fixtures';
 
@@ -50,6 +51,8 @@ export function createTestWorld(
     rounds?: readonly RoundDef[];
     map?: ArenaMapDef;
     combat?: boolean;
+    /** Extra systems (run after the built-ins of their phase). */
+    extraSystems?: readonly System[];
   } = {},
 ): TestWorld {
   const stock: UnitDef[] = [DUMMY_UNIT, CHASER_UNIT].map((u) => (o.combat === false ? { ...u, attack: undefined } : u));
@@ -57,6 +60,7 @@ export function createTestWorld(
     seed: o.seed ?? 1,
     ...(o.shopRules ? { shopRules: o.shopRules } : {}),
     ...(o.mode ? { mode: o.mode } : {}),
+    ...(o.extraSystems ? { extraSystems: o.extraSystems } : {}),
     // Default: the demo arena without pillars, so mechanics tests are independent of the layout.
     data: buildRegistry({ units: [...stock, ...(o.units ?? [])], abilities: [...ABILITY_DEFS, ...(o.abilities ?? [])],
       statuses: [...STATUS_DEFS, ...(o.statuses ?? [])],

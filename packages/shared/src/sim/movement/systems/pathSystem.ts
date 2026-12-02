@@ -6,6 +6,7 @@ import { hasLineOfSight } from '../lineOfSight';
 import type { NavGrid } from '../navGrid';
 import { OCC_CONGESTION_THRESHOLD, type OccupancyGrid } from '../occupancy';
 import { isPhasing } from '../../status/ccFlags';
+import { ForcedMotion } from '../forcedMotion';
 
 /** Max A* requests per tick (movement.md: path budget). Engine tuning, not game balance. */
 export const PATH_BUDGET_PER_TICK = 8;
@@ -57,6 +58,7 @@ export function createPathSystem(): System {
       pending.length = 0;
       const nav = ctx.services.nav;
       occ = ctx.services.occupancy;
+      const anyForced = world.query(ForcedMotion).entities.length > 0;
       for (const e of world.query(PathState, Motion, Position).entities) {
         const path = world.getOrThrow(e, PathState);
         if (!path.pending && (ctx.tick + e) % FOLLOW_REPLAN_INTERVAL === 0) {
@@ -87,7 +89,8 @@ export function createPathSystem(): System {
             }
           }
         }
-        if (path.pending) pending.push(e);
+        // A unit in forced motion keeps its request until the motion ends (it is planned from where it lands).
+        if (path.pending && !(anyForced && world.has(e, ForcedMotion))) pending.push(e);
       }
       if (pending.length === 0) return;
       pending.sort((a, b) => world.getOrThrow(a, PathState).requestedAt - world.getOrThrow(b, PathState).requestedAt || a - b);

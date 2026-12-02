@@ -4,6 +4,7 @@
 > **Location:** `shared/src/sim/movement/`. The pure **kernel** (`movement/kernel/`) is also used by the client `Prediction`, so it must stay pure ([networking](../networking.md#prediction-and-reconciliation)).
 > **Status (M2):** all six layers below are implemented. Tuning lives in `shared/src/data/movement.ts` (`SLOT_TUNING`, `AVOIDANCE_TUNING`) and `data/units/chaser.ts`; the occupancy costs (`occupancy.ts`) and path budget/cooldown (`systems/pathSystem.ts`) are still module constants (*to move into data later*).
 > **Status (M7): phasing** (`CcFlags.phasing`, from a status tag; [status-effects](status-effects.md#as-built-m7)) ignores unit collision both ways. `worldEnv.neighbours` returns no neighbours for a phasing unit and never lists one, so avoidance and `resolveStep` skip it; pillars and the zone edge still block. The occupancy grid skips phasing footprints, and a phasing unit's own path plan ignores crowd cost and congestion. The spatial hash still holds phasing units (it is also the targeting broadphase). When phasing ends, `CcFlagsSystem` moves only the formerly phasing unit to the nearest free spot (`findFreeSpot`), so the no-overlap guarantee holds again from that tick (ADR 0009: mover only). The flow field ignores untargetable heroes as sources. The phasing lookups run only while `services.ccCounts.phasing > 0` (counted by `CcFlagsSystem`). `EngagementSlotSystem` ends a `follow` goal whose target fails `canFollow` (dead, untargetable, other zone), before steering.
+> **Status (M7): forced motion** (the `dash` effect) is built; see [Forced motion](#forced-motion-forcedmotionsystem). A dashing unit counts as phasing, so it reuses the rules above (collision skip both ways, free spot when it ends).
 
 ## Purpose
 Move heroes and enemies around the 2D arena plane so that **no two units occupy the same spot**:
@@ -38,7 +39,7 @@ Each layer is its own system (SRP). Layers 1–4 sit behind the `Navigation` int
 | `Motion` | `vx, vy` (current velocity), `goal: MoveGoal \| null`, `stuckTicks` | no (clients interpolate positions) |
 | `Path` | `points: Float32Array`, `index`, `goalCell`, `plannedAt` | no |
 | `EngagementSlot` | `target`, `angle`, `radius` | no |
-| `ForcedMotion` | `kind: 'dash' \| 'knockback' \| 'pull'`, `dx, dy, speed, remaining, onArrive?, passThrough?, hitSet` | `kind` (animation, prediction pause) |
+| `ForcedMotion` | *As built (M7), dash only:* `fromX, fromY, toX, toY, speed, startTick, hit: EntityId[], ctx` (the cast's `EffectContext`), `def` (the `DashEffect`). *Planned:* `kind: 'dash' \| 'knockback' \| 'pull'` | no; clients get `DashView { toX, toY, speed, startTick }` while it lasts |
 | `Collider` | `radius` (no mass, ADR 0009) | `radius` |
 | `Steering` (tuning) | `avoidanceWeight`, `separationWeight`, `arriveRadius`, `lookAhead` | no |
 
@@ -114,9 +115,27 @@ arrive: scale down inside arriveRadius;   if !canMove: velocity = 0
 - `stuckTicks` counts ticks with < 20% of desired displacement. It triggers a replan or a slot change.
 
 ### Forced motion (`ForcedMotionSystem`)
-- Dashes, knockbacks and pulls ignore steering and `root`, stop at the zone boundary and at blocked cells, and **do** collide with units (they are pushed out at the end).
-- `unstoppable` units ignore enemy-applied forced motion.
-- `passThrough` effects are applied once per unit crossed (`hitSet`). `onArrive` effects are enqueued at the end.
+- Dashes, knockbacks and pulls ignore steering and `root` and stop at the zone boundary and at pillars. Units never stop them: the moved unit phases through units, and when the motion ends it alone moves to the nearest free spot (ADR 0009: nobody is pushed).
+- `unstoppable` units ignore enemy-applied forced motion (*planned*).
+- **Relocation rule.** Any code that places a living unit somewhere else (revive placement, zone moves, a start placement) calls `endForcedMotion` (`reviveHero` does), so an in-flight dash never carries on from the new spot. Today only `reviveHero` and `CcFlagsSystem`'s end-of-dash placement move a unit that already exists; `startMatch` and sandbox joins spawn new units.
+- `passThrough` effects are applied once per unit crossed (`hit` list). `onArrive` effects are enqueued at the end (*planned*).
+
+**As built (M7): the dash.**
+- **Start.** The `dash` effect (`{ range: Scalar, speed, width, filter, onPass }`, [abilities](abilities.md)) resolves in `effects`. It aims from the source toward `ctx.point`, clamped to `range` (the shared Scalar evaluator). It adds `ForcedMotion` and the synced `DashView`, and turns the unit to face the dash. No point, a dead or dying source, or a point on the source itself starts nothing: such a dash is over at once and hits nothing. A new dash replaces the current one.
+- **Lead tick.** The first step is at `startTick = tick + DASH_LEAD_TICKS` (2). `CcFlagsSystem` folds "has `ForcedMotion`" into `CcFlags.phasing`, next to the status tags. That fold runs in the next tick's `status` phase, after that tick's `movement`, so the first step waits one tick. As a result:
+  - every step is taken while the unit already phases, so the two-way collision skip and the `ccCounts.phasing` guard apply
+  - the end always sees phasing go true → false, even for a one-step dash, so `CcFlagsSystem` places the unit on the nearest free spot
+- **Each tick** (`movement`, after `PathSystem`, before `SteeringSystem`), the pure kernel `stepDash` (`movement/kernel/dash.ts`, shared with the client predictor) moves the unit by at most `speed × dt` toward the point. It lands exactly on the point when the point is within reach.
+  - It checks static geometry only. The first pillar or zone edge the body would touch ends the dash in contact with it.
+  - The units touched by the swept segment (old → new position) are selected with `selectTargets` using a `line` shape `width` wide (full width; a unit counts when its body overlaps it) and the dash's `filter`. `canInteract` applies, so allies (with an enemy filter), units in other zones, dead units and untargetable units are excluded.
+  - `onPass` runs once per selected unit, with that unit as the target; the `hit` list dedupes. Its context is the dash's cast context, as for a projectile's `onHit`, so the trace root stays `ability` and vampirism, crits and item procs are the ability's.
+- **While it lasts:**
+  - `SteeringSystem` gives the unit no velocity, but its move goal is kept. A move order given during the dash replaces the goal and waits too.
+  - `PathSystem` holds its path requests.
+  - `AutoAttackSystem` suspends swings: a windup is cancelled, and the target and orders are kept.
+  - `CastSystem` rejects casts as `busy`.
+- **End.** It ends on arrival, on contact with a pillar or the edge, or on death (`DeathSystem` removes it). `endForcedMotion` removes `ForcedMotion` and `DashView` and re-requests a path for a kept `point`/`follow` goal from where the unit stands. Steering resumes the next tick.
+- **Determinism.** The state hash includes `ForcedMotion` (target, start tick, speed, hit list).
 
 ### 6. Integration and collision
 - `IntegrateSystem`: `pos += velocity × dt`, then clamp to the zone shape and walkable cells (wall sliding). Facing turns toward the velocity or the attack/cast target.
@@ -137,7 +156,7 @@ arrive: scale down inside arriveRadius;   if !canMove: velocity = 0
   }
   ```
 - Used by occupancy, avoidance, collision, selectors ([abilities](abilities.md)), projectiles, AI perception, the gold share radius and auto-acquire.
-- Entities moved later in the same tick (forced motion during `effects`) are slightly stale until the next tick. That is acceptable at 50 ms.
+- Entities moved later in the same tick are slightly stale until the next tick. That is acceptable at 50 ms. (Forced motion steps in `movement`, before steering, so it reads the fresh index.)
 
 ## Prediction note
 The client `Prediction` runs the same kernel (steering, avoidance, collision) for the own hero against mirrored neighbours. Results can differ slightly from the server; `SimReconciler` corrects small errors smoothly ([networking](../networking.md#prediction-and-reconciliation)). Joystick movement (no A*) predicts most accurately, which suits mobile, the primary platform.
@@ -168,7 +187,7 @@ Covered by the sim benchmark ([testing](../testing.md#perf-benchmark)).
 - Engagement slots: 8 melee creeps on one hero occupy distinct slots. Overflow attackers wait or retarget. Slots are released on death.
 - Avoidance: two units walking head-on pass each other without stopping. Neither does a stop-start dance (right-hand rule).
 - Collision: after any tick, no two units in the same zone overlap by more than 2% of their radius sum. A boss is never displaced.
-- A dash stops at the zone edge, `passThrough` hits each unit once, and a root blocks walking but not a dash.
+- A dash stops at the zone edge, `passThrough` hits each unit once, and a root blocks walking but not a dash. *As built (M7, `movement/dash.test.ts`):* it arrives after `ceil(dist / speed × 20)` moving ticks and is clamped to its range; it stops at a pillar or the zone edge; it ends on an occupied spot, inside a crowd or after a single step without any overlap, and only the dasher moved; it hits each enemy on the path once, never allies or untargetable units; casts during it are `busy`; steering and swings are suspended and a move order resumes after it; death ends it; the state hash includes it.
 - Determinism: the same intents give the same positions (hash) across runs.
 - Predictor parity: the same `moveDir` sequence with no neighbours gives the same position on client and server.
 
