@@ -7,8 +7,11 @@ import type { MirrorEntity, StateMirror } from './StateMirror';
  * the ECS). Neighbours are the other units at their latest server positions, with velocities from their
  * last two snapshots. A linear scan: the mirror holds at most a few hundred units, and the closure-based
  * `forEach` keeps the per-query path allocation-free.
+ * `solidSelf` (as the server's worldEnv option): the queried unit sees the solid units around it even while its
+ * synced flags say it phases (the predicted dash end is placed before the server's patch says it stopped phasing).
  */
-export function createClientEnv(mirror: StateMirror, map: ArenaMapDef): MovementEnv {
+export function createClientEnv(mirror: StateMirror, map: ArenaMapDef, opts: { readonly solidSelf?: boolean } = {}): MovementEnv {
+  const solidSelf = opts.solidSelf === true;
   const zones = new Map<ZoneId, ZoneShape>(map.zones.map((z) => [z.id, z.shape]));
   const vel: Vec2 = { x: 0, y: 0 };
   // Query state, bound for `visit` (no closure per query).
@@ -53,7 +56,7 @@ export function createClientEnv(mirror: StateMirror, map: ArenaMapDef): Movement
       out = buf;
       fill.begin(buf, x, y);
       // Phasing (synced CcFlags) ignores unit collision both ways, as on the server's worldEnv.
-      if (!mirrorPhasing(mirror.entities.get(String(self))?.components)) mirror.entities.forEach(visit);
+      if (solidSelf || !mirrorPhasing(mirror.entities.get(String(self))?.components)) mirror.entities.forEach(visit);
       fill.end();
       out = null;
     },

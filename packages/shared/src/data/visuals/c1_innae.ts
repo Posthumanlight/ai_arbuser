@@ -1,0 +1,44 @@
+import { characterModelPath, type SkinnedVisual } from './types';
+
+/**
+ * Innae's skinned model (assets/models/characters/c1_innae) and its clip map. Clip names are the Mixamo/Meshy
+ * library names baked into the GLB. Every `hitTime` and `range` below is a DRAFT, tuned in the clip gallery.
+ */
+export const INNAE_VISUAL: SkinnedVisual = {
+  id: 'c1_innae',
+  kind: 'skinned',
+  model: characterModelPath('c1_innae'),
+  family: 'humanoid',
+  // The mesh is already ~1.7 u tall in metres (the Armature's 0.01 scale is cancelled by the inverse bind matrices).
+  scale: 1,
+  // DRAFT, verify in the gallery: the model faces +Z and facingToRotationY (-angle) points local +x along the
+  // sim facing, so a +π/2 yaw turns +Z onto the facing direction.
+  yawOffset: Math.PI / 2,
+  placeholderBody: 0x9e1f3c,
+  walkBelow: 0.4,
+  clips: {
+    idle: { clip: 'Idle_11', loop: true },
+    run: { clip: 'Running', loop: true, speed: 5 },
+    walk: { clip: 'Walking', loop: true },
+    attack: {
+      clip: 'Right_Hand_Sword_Slash',
+      loop: false,
+      fit: 'windup',
+      // DRAFT: second of the blow in each variant (clips are 1.5 s and 1.0 s long).
+      hitTime: 0.5,
+      variants: ['Right_Hand_Sword_Slash', 'Left_Hook_from_Guard'],
+      variantHitTimes: { Right_Hand_Sword_Slash: 0.5, Left_Hook_from_Guard: 0.35 },
+    },
+    // DRAFT range: the first half second of the 3 s reaction.
+    hit: { clip: 'Gunshot_Reaction', loop: false, range: [0, 0.5] },
+    death: { clip: 'falling_down', loop: false, keepRoot: true },
+    victory: { clip: 'Boxing_Practice', loop: true },
+  },
+  actions: {
+    'cast.Q': { clip: 'Charged_Slash', loop: false, fit: 'dash' },
+    // DRAFT trim: skip the wind-up of the 3.17 s source clip.
+    'cast.W': { clip: 'Left_Slash', loop: false, range: [0.6, 1.8] },
+    'cast.E': { clip: 'Skill_01', loop: false },
+    'cast.R': { clip: 'Charged_Spell_Cast', loop: false, layer: 'upper' },
+  },
+};

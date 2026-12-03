@@ -42,7 +42,8 @@ export class StatControls {
       flexDirection: 'column',
       alignItems: 'flex-end',
       gap: '8px',
-      zIndex: '10',
+      // Above the shop button (z 20): the 4-button arc moved the shop button up under the open drawer on a 360 px-tall phone.
+      zIndex: '25',
     });
     Object.assign(this.drawer.style, { display: 'none', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px', maxWidth: `${3 * MIN_TOUCH_PX + 16}px` });
     this.root.appendChild(debugButton('S', 'Stat debug actions', () => this.toggle()));

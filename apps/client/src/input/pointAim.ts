@@ -2,8 +2,13 @@ import type { Vec2 } from '@arena/shared';
 
 /** A release within this distance (px) of the button centre is a tap: the pointer never left a 64 px button. */
 export const POINT_AIM_TAP_PX = 32;
-/** Drag length (px from the button centre) that aims at the ability's full range; longer drags clamp. */
-export const POINT_AIM_FULL_PX = 150;
+/**
+ * Drag length (px from the button centre) that aims at the ability's full range; longer drags clamp. It must
+ * fit the room around every point-capable button on the smallest landscape screen (640×360): the Q button's
+ * centre is 64 px from the bottom edge and E's 64 px from the right edge, so full range has to be reachable
+ * within 64 px in every direction (the layout test checks it).
+ */
+export const POINT_AIM_FULL_PX = 60;
 
 /**
  * Mobile aim for a `point` ability (controls-ux.md): the drag from the button centre, in screen pixels,

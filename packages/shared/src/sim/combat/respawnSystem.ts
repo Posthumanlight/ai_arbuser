@@ -6,8 +6,8 @@ import { createWorldEnv } from '../movement/kernel/worldEnv';
 import { reviveHero } from '../spawn/reviveHero';
 
 /**
- * Phase `director`, **sandbox mode only**: dead heroes whose timer ran out come back at full hp/mana on a
- * free spot near one of their zone's spawn points. In a match, heroes revive at Prep instead (match director).
+ * Phase `director`, **sandbox mode only**: dead heroes whose timer ran out come back (`reviveHero`: full hp, their
+ * resource reset) on a free spot near one of their zone's spawn points. In a match, heroes revive at Prep instead (match director).
  */
 export function createRespawnSystem(): System {
   const due: EntityId[] = [];

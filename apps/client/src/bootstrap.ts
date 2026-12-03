@@ -40,7 +40,7 @@ import { matchView } from './hud/match/matchModel';
 import { AimIndicator } from './render/AimIndicator';
 import { ProjectileInstances } from './render/ProjectileInstances';
 import { CastSender } from './net/CastSender';
-import { createMirrorTargetEnv, mirrorTargetable } from './net/mirrorTargetEnv';
+import { createMirrorTargetEnv, mirrorPhasing, mirrorTargetable } from './net/mirrorTargetEnv';
 import { bindMirror } from './net/bindMirror';
 import { createClientEnv } from './net/clientEnv';
 import { joinMatch } from './net/NetClient';
@@ -80,6 +80,8 @@ declare global {
       qCooldown(): { readyAt: number; startedAt: number; tick: number } | null;
       /** The ability bar model per castable slot (id, lock, cooldown fraction, aim kind), as the buttons show it. */
       abilitySlots(): { slot: string; id: string | null; locked: boolean; cooldownFrac: number; kind: string }[];
+      /** Own synced `ccFlags.targetable` / `phasing` (absent flags: targetable and solid); null before the hero exists. */
+      ownFlags(): { targetable: boolean; phasing: boolean } | null;
       /** Client pixel position of a sim point (for driving clicks in e2e), null if off-camera. */
       screenPos(x: number, y: number): Vec2 | null;
       ownDead(): boolean;
@@ -248,6 +250,10 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
           const v = slotView(cd, slot, mirror.tick, teamLevel(), id ? abilityById(id) : undefined);
           return { slot, id: v.id, locked: v.locked, cooldownFrac: v.cooldownFrac, kind: v.kind };
         });
+      },
+      ownFlags: () => {
+        const c = mirror.ownEntity(sessionId)?.components;
+        return c ? { targetable: mirrorTargetable(c), phasing: mirrorPhasing(c) } : null;
       },
       ownHealth: () => {
         const c = mirror.ownEntity(sessionId)?.components;

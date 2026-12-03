@@ -126,7 +126,8 @@ function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: re
   let now = 0;
   const toServer: { at: number; frame: MoveInputLike }[] = [];
   type DashWire = { toX: number; toY: number; speed: number; startTick: number };
-  const toClient: { at: number; ack: number; tick: number; x: number; y: number; moveSpeed: number; dead: number | null; dash: DashWire | null; others: [string, number, number, { targetable: boolean; phasing: boolean } | null][] }[] = [];
+  type CcWire = { targetable: boolean; phasing: boolean };
+  const toClient: { at: number; ack: number; tick: number; x: number; y: number; moveSpeed: number; dead: number | null; dash: DashWire | null; cc: CcWire | null; others: [string, number, number, CcWire | null][] }[] = [];
   /** Message commands (casts) that reached the server; they join the next tick's inbox after the movement frame, like MatchRoom. */
   const commands: Intent[] = [];
   /** Other units mirrored like the real client does (latest server positions). */
@@ -174,7 +175,9 @@ function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: re
     }
     const dv = sim.world.get(unit, DashView);
     const dash = dv ? { toX: Math.fround(dv.toX), toY: Math.fround(dv.toY), speed: Math.fround(dv.speed), startTick: dv.startTick } : null;
-    toClient.push({ at: now + ONE_WAY_MS, ack: consumed, tick: sim.tick, x: pos().x, y: pos().y, moveSpeed: speed(), dead: sim.world.get(unit, Dead)?.respawnAt ?? null, dash, others: snap });
+    const ownCc = sim.world.get(unit, CcFlags);
+    const cc = ownCc ? { targetable: ownCc.targetable, phasing: ownCc.phasing } : null;
+    toClient.push({ at: now + ONE_WAY_MS, ack: consumed, tick: sim.tick, x: pos().x, y: pos().y, moveSpeed: speed(), dead: sim.world.get(unit, Dead)?.respawnAt ?? null, dash, cc, others: snap });
   };
 
   let nextFrame = FRAME_MS;
@@ -192,6 +195,7 @@ function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: re
       else mirror.clearComponent(id, 'dead');
       if (p.dash) mirror.setComponent(id, 'dashView', p.dash);
       else mirror.clearComponent(id, 'dashView');
+      if (p.cc) mirror.setComponent(id, 'ccFlags', p.cc); // the own hero's flags too (a dashing hero phases), as the real sync
       for (const [oid, ox, oy, cc] of p.others) {
         mirror.setComponent(oid, 'position', { x: quantize(ox), y: quantize(oy) });
         if (cc) mirror.setComponent(oid, 'ccFlags', cc);
@@ -524,6 +528,34 @@ describe('Prediction follows a synced dash (M7 DashView)', () => {
     h.prediction.sender.setStick(0, 0);
     h.run(1000);
     expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.05);
+  });
+
+  it('a Q onto an enemy centre (the assisted tap) ends beyond the body, and the predicted hero never steps back (final review I1)', () => {
+    const POST: UnitDef = { ...CHASER_UNIT, id: 'unit.test-post', brain: undefined, attack: undefined };
+    const h = harness({ hero: INNAE_UNIT, units: [POST] });
+    h.run(500);
+    const start = h.server();
+    const enemy = h.spawnEnemy(start.x - 4, start.y, POST.id); // open ground toward the arena centre, westward
+    h.run(300);
+    const at = { x: h.sim.world.getOrThrow(enemy, Position).x, y: h.sim.world.getOrThrow(enemy, Position).y };
+    const dirX = Math.sign(at.x - start.x);
+    h.castOnServer('Q', at.x, at.y);
+    const tr = trace(h, 1500);
+    let worstBack = 0; // largest frame-to-frame move against the dash direction
+    for (let i = 1; i < tr.length; i++) worstBack = Math.max(worstBack, -(tr[i]!.pose.x - tr[i - 1]!.pose.x) * dirX);
+    // The server places her on the enemy's far side (touching it), on the dash line...
+    expect(h.server().x).toBeCloseTo(at.x + dirX * (INNAE_UNIT.radius + CHASER_UNIT.radius), 3);
+    expect(h.server().y).toBeCloseTo(at.y, 3);
+    // ...and the prediction gets there without a backward hop, then agrees with the server.
+    expect(worstBack).toBeLessThanOrEqual(0.05);
+    expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.05);
+    // The predictor places her itself (same freeSpot over the mirrored units): the rendered hero is on the far
+    // side before any patch carrying the server's placed position can have reached the client, so no correction
+    // pulled her there. (Without the client placement she arrived ~160 ms after that patch.)
+    const end = h.server();
+    const serverAt = tr.find((f) => dist(f.server, end) <= 0.05)!.t;
+    const poseAt = tr.find((f) => dist(f.pose, end) <= 0.05)!.t;
+    expect(poseAt).toBeLessThan(serverAt + ONE_WAY_MS);
   });
 
   it('a dash stopped short by static geometry (the zone edge) is predicted to the same stop', () => {

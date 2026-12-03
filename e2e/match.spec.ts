@@ -31,7 +31,7 @@ test.describe('match (desktop)', () => {
     await page.goto('/');
     await expect(page.getByTestId('lobby')).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('lobby-slot-3').click();
-    await expect(page.getByTestId('lobby-slot-3')).toHaveText('You');
+    await expect(page.getByTestId('lobby-slot-3')).toContainText('You');
     await page.getByTestId('lobby-start').click();
     await expect(page.getByTestId('lobby')).toBeHidden({ timeout: 5_000 });
     await expect.poll(() => phase(page), { timeout: 5_000 }).toBe('prep');
@@ -58,9 +58,9 @@ test.describe('match (desktop)', () => {
     const a = await (await browser.newContext()).newPage();
     const b = await (await browser.newContext()).newPage();
     await joinLobby(a, 1, false);
-    await expect(a.getByTestId('lobby-slot-0')).toHaveText('You', { timeout: 10_000 });
+    await expect(a.getByTestId('lobby-slot-0')).toContainText('You', { timeout: 10_000 });
     await joinLobby(b, 2, false);
-    await expect(b.getByTestId('lobby-slot-3')).toHaveText('You', { timeout: 10_000 });
+    await expect(b.getByTestId('lobby-slot-3')).toContainText('You', { timeout: 10_000 });
     await a.getByTestId('lobby-start').click();
     await expect.poll(() => phase(a), { timeout: 8_000 }).toBe('prep');
     await expect.poll(() => phase(b), { timeout: 8_000 }).toBe('prep');
@@ -79,7 +79,8 @@ test.describe('match (mobile)', () => {
     await page.goto('/');
     await expect(page.getByTestId('lobby')).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('lobby-slot-6').tap();
-    await expect(page.getByTestId('lobby-slot-6')).toHaveText('You');
+    await expect(page.getByTestId('lobby-slot-6')).toContainText('You');
+    await expect(page.getByTestId('lobby-start')).toBeInViewport({ ratio: 1 });
     await page.getByTestId('lobby-start').tap();
     await expect(page.getByTestId('phase-banner')).toBeVisible({ timeout: 8_000 });
     await expect.poll(() => phase(page), { timeout: 5_000 }).toBe('prep');

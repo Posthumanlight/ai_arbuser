@@ -5,8 +5,11 @@ import type { System } from '../context';
 import { isActive, isAliveNow } from '../combat/life';
 import type { EffectContext } from '../effects/context';
 import type { DashEffect } from '../effects/types';
+import { findFreeSpot } from '../spawn/findFreeSpot';
 import { selectTargets, type TargetQuery } from '../targeting/selectTargets';
 import { createDashStep, DASH_ARRIVE_EPS, stepDash } from './kernel/dash';
+import type { MovementEnv } from './kernel/env';
+import { createWorldEnv } from './kernel/worldEnv';
 
 /**
  * A unit moved by an effect instead of its steering (movement.md, forced motion). M7 has one kind, the
@@ -46,7 +49,7 @@ export const DashView = defineComponent<DashViewData>('dashView', {
  * Ticks from the tick a dash starts (its effect resolves in the `effects` phase) to its first step. The
  * next tick's `status` phase folds it into `CcFlags.phasing`, after that tick's `movement` phase, so the
  * first step waits one tick: every step is then taken while the unit already phases, and its end always
- * sees phasing go true → false (CcFlagsSystem's free-spot placement), even for a one-step dash.
+ * sees phasing go true → false (CcFlagsSystem's free-spot check), even for a one-step dash.
  */
 export const DASH_LEAD_TICKS = 2;
 
@@ -106,7 +109,9 @@ export function endForcedMotion(world: World, e: EntityId, tick: number): void {
  * position, `def.width` wide, `def.filter` (canInteract: alive, same zone, targetable); the `hit` list
  * dedupes. `onPass` runs with the dash's cast context and the passed unit as the target (as a projectile's
  * `onHit` does), so its trace root, vampirism and item procs are the ability's. The dash ends on arrival or
- * on contact with a pillar or the edge.
+ * on contact with a pillar or the edge; a unit whose dash ends inside others then moves to the free spot that
+ * continues along the dash, past those bodies (`findFreeSpot` with the dash direction; movement.md, forced
+ * motion). The client's own-hero prediction places it the same way, so a dash onto a unit never hops back.
  */
 export function createForcedMotionSystem(): System {
   const step = createDashStep();
@@ -116,6 +121,10 @@ export function createForcedMotionSystem(): System {
   const seeker: { self: EntityId | null; team: TeamId; zone: ZoneId } = { self: null, team: 'team1', zone: 'arena' };
   const line = { kind: 'line' as const, x: 0, y: 0, dirX: 1, dirY: 0, length: 0, width: 0 };
   const query: { -readonly [K in keyof TargetQuery]: TargetQuery[K] } = { seeker, filter: { team: 'enemy' }, shape: line };
+  const dir = { x: 0, y: 0 };
+  // The ending unit still phases this tick: it must see the solid units it ends on (built once per world).
+  let placeEnv: MovementEnv | null = null;
+  let envWorld: World | null = null;
   return {
     name: 'ForcedMotionSystem',
     phase: 'movement',
@@ -159,7 +168,17 @@ export function createForcedMotionSystem(): System {
           p.x = step.x;
           p.y = step.y;
         }
-        if (step.done) done.push(e);
+        if (!step.done) continue;
+        if (envWorld !== world || !placeEnv) {
+          placeEnv = createWorldEnv(world, services, { solidSelf: true });
+          envWorld = world;
+        }
+        dir.x = fm.toX - fm.fromX;
+        dir.y = fm.toY - fm.fromY;
+        const spot = findFreeSpot(world, services, placeEnv, p, world.getOrThrow(e, Collider).radius, zone, e, dir);
+        p.x = spot.x;
+        p.y = spot.y;
+        done.push(e);
       }
       for (const e of done) endForcedMotion(world, e, ctx.tick);
     },

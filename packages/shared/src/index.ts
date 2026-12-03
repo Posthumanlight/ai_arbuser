@@ -14,6 +14,19 @@ export { UNIT_DEFS } from './data/units';
 export { HERO_DEFS } from './data/heroes';
 export { INNAE_UNIT } from './data/heroes/innae';
 export { buildRegistry, type DataRegistry } from './data/registry';
+export {
+  CHARACTER_VISUAL_ID,
+  VISUAL_DEFS,
+  characterModelPath,
+  visualDef,
+  type ActionKey,
+  type CastableSlot,
+  type ClipMeta,
+  type ClipRole,
+  type PlaceholderVisual,
+  type SkinnedVisual,
+  type VisualDef,
+} from './data/visuals';
 
 export * from './sim/components/core';
 export { SYNCED_COMPONENTS } from './sim/components/synced';
@@ -109,6 +122,7 @@ export {
   createHeading,
   createNeighbourBuf,
   createStepResult,
+  freeSpot,
   integrateStep,
   moveDirection,
   moveTarget,

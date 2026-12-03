@@ -1,6 +1,6 @@
 # Match director: rounds, chunked waves, team fights and score
 
-> **Phase:** `director` (`MatchDirectorSystem`, whose wave handler runs the chunk spawner; `TeamFightSystem` in M7), `score` (`ScoreSystem`) · **Location:** `shared/src/sim/match/`
+> **Phase:** `director` (`MatchDirectorSystem`, whose wave handler runs the chunk spawner; `TeamFightSystem` in M9), `score` (`ScoreSystem`) · **Location:** `shared/src/sim/match/`
 > **Rules:** [design/match-flow.md](../../design/match-flow.md), [design/duels.md](../../design/duels.md), [design/enemies.md](../../design/enemies.md#waves-in-chunks) · **Decision:** [ADR 0013](../../adr/0013-four-teams-team-score-race.md)
 
 > **Status (M6):** built:
@@ -13,9 +13,11 @@
 > - `ScoreSystem` (reads `ctx.eventLog`), `rankTeams`, `TeamScore.place`, `matchEnded`
 > - a sandbox mode (free play, 5 s respawn) for development and tests
 >
+> **Status (M7):** hero select is built: each lobby slot carries a hero pick (`LOBBY_MSG.hero`, validated against `registry.heroes()`; the default hero when nobody picks), and `startMatch(rosters)` spawns the picked heroes. The sandbox honours `?hero=`.
+>
 > Not built yet:
-> - **M7:** the PvP phase (fights, pairing)
-> - **Later:** reconnect tokens (a leaver's hero stays and holds position) and hero select (everyone gets `DEFAULT_HERO_ID`)
+> - **M9:** the PvP phase (fights, pairing). M8 is the match map (hub, 4 team arenas, 2 PvP arenas), see [m8-map.md](../../milestones/m8-map.md)
+> - **Later:** reconnect tokens (a leaver's hero stays and holds position)
 
 ## Purpose
 Orchestrate the match from the first Prep to the final ranking inside the simulation, for **4 teams of 3** that each play their own arena. The **room** handles Waiting and HeroSelect (connections, team slots, picks), then creates the sim with the chosen heroes and teams ([networking](../networking.md#rooms)). This split keeps the sim free of connection logic (SRP).

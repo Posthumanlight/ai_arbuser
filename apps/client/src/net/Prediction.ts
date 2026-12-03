@@ -1,4 +1,5 @@
 import { ARENA_MAP, DT, type ArenaMapDef, TICK_RATE, canFollow, countTargets, type DashViewData, type EntityId, type MoveInputLike, type MovementEnv, type NavGrid, type TargetQuery, type TeamId, type Vec2, type ZoneId } from '@arena/shared';
+import { createClientEnv } from './clientEnv';
 import { createMirrorTargetEnv } from './mirrorTargetEnv';
 import { SimReconciler, type InputHandle } from '@colyseus/sdk';
 import { MoveInputSender } from './MoveInputSender';
@@ -116,7 +117,7 @@ export class Prediction {
       out.y = p.y;
       out.r = (e.components.collider as { radius?: number } | undefined)?.radius ?? 0;
       return true;
-    }, enemyInRange);
+    }, enemyInRange, createClientEnv(mirror, map, { solidSelf: true }));
   }
 
   /** Call once per render frame with the rAF timestamp (ms). */

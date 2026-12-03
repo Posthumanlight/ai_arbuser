@@ -28,7 +28,7 @@ data/
     index.ts            # explicit list of heroes (HERO_DEFS, no glob magic)
   creeps/  bosses/                      # planned; shared statuses (stun, slow, …) join statuses/
   rounds.ts  waves.ts  duels.ts  score.ts  progression.ts  scaling.ts   # rounds: chunk lists; waves: chunk release + timers; duels: team-fight rules
-  visuals.ts            # visualId → GLB path, skeleton family, clip metadata (loop, hitTime) — ADR 0012
+  visuals/              # M8: the single visual table (VISUAL_DEFS) — ADR 0012. types.ts (VisualDef = placeholder | skinned, ClipMeta: loop, hitTime, range, fit, layer, keepRoot, speed, variants), c1_innae.ts (model path, scale, yawOffset, clip map; hitTime/range are draft), index.ts (VISUAL_DEFS, visualDef). The registry checks every unit's `visual` exists and the skinned rules (id pattern, idle/run/death, attack hitTime, range 0 ≤ start < end); clip lengths are checked by the asset pipeline. The client's unitLooks reads this table.
   registry.ts           # buildRegistry(): compile + validate
 ```
 
@@ -89,7 +89,8 @@ evaluateScalar(s, { level, stats }): number
    - A Scalar that decreases with level (`perLevel < 0`) has a `min`. Cooldowns, durations and ranges stay positive at levels 1–100 (sampled).
    - No status applies itself in its own `onApply` trigger without `maxDepth`. Trigger cycles are detected with a graph check.
    - *Planned:* every hero has Q, W, E, R and a passive; R has `unlockLevel`. *As built (M7):* a unit's `abilities` may name only the castable slots Q, W, E, R (`CASTABLE_SLOTS`): slot P holds no ability, because a passive is a permanent status listed in `UnitDef.passives`, and every id there must be a known **permanent** status.
-   - Targeting kinds a slot may use: `point` (clamped to `range`), `direction`, `none` (aim ignored) and `unit`. `unlockLevel` is a team level. The synced cooldown fields per slot are generated from `ABILITY_SLOTS`, so a data change never needs a schema edit. Every boss phase threshold is in decreasing order.
+   - Targeting kinds a slot may use: `point` (clamped to `range`), `direction`, `none` (aim ignored) and `unit`. `unlockLevel` is a team level. The synced cooldown fields per slot are generated from `ABILITY_SLOTS`, so a data change never needs a schema edit.
+   - *Planned (bosses):* every boss phase threshold is in decreasing order.
    - Every number is finite and inside the stat clamps.
 3. Expose a read-only `DataRegistry` interface:
 

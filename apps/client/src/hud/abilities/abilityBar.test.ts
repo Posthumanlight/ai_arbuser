@@ -45,8 +45,8 @@ describe('touch casts per targeting kind', () => {
 
   it('point: the drag length is the distance; a tap lands on the nearest enemy in range (aim assist)', () => {
     const out = { x: 0, y: 0 };
-    touchCastPoint('point', HERO, 6, { x: POINT_AIM_FULL_PX / 2, y: 0 }, env([]), out);
-    expect(out.x).toBeCloseTo(3, 9);
+    touchCastPoint('point', HERO, 6, { x: POINT_AIM_FULL_PX * 0.75, y: 0 }, env([]), out);
+    expect(out.x).toBeCloseTo(4.5, 9);
     expect(out.y).toBeCloseTo(0, 9);
     touchCastPoint('point', HERO, 6, null, env([{ x: 2, y: 3 }, { x: 0, y: -9 }]), out);
     expect(out).toEqual({ x: 2, y: 3 });

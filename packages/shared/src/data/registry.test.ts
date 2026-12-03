@@ -106,12 +106,19 @@ describe('buildRegistry hero roster', () => {
     expect(() => build([{ ...DUMMY_UNIT, name: ' ' }])).toThrow(/name/);
   });
 
-  it('the shipped roster is the placeholder hero and Innae, with her draft stats', () => {
+  it('the shipped roster is the placeholder hero and Innae, with a complete stat block and her four slots', () => {
     const reg = buildRegistry({ units: UNIT_DEFS, map: ARENA_MAP });
     expect(reg.heroes().map((u) => u.id)).toEqual(['unit.dummy', 'unit.innae']);
     const innae = reg.unit('unit.innae');
-    expect(innae.visual).toBe('placeholder.innae');
-    expect(innae.stats.base).toMatchObject({ maxHp: 640, hpRegen: 3, attackDamage: 58, armor: 24, magicResist: 20, attackSpeed: 0.85, attackRange: 1.4, critMultiplier: 1.75, moveSpeed: 5.2 });
-    expect(innae.stats.growth).toEqual({ maxHp: 90, hpRegen: 0.3, attackDamage: 4, armor: 3.2, magicResist: 1.5 });
+    expect(innae.visual).toBe('c1_innae');
+    // Numbers are balance data (tweaked freely): assert she ships a complete, sane stat block, not its values.
+    for (const k of ['maxHp', 'hpRegen', 'attackDamage', 'armor', 'magicResist', 'attackSpeed', 'attackRange', 'critMultiplier', 'moveSpeed'] as const) {
+      expect(innae.stats.base[k], `base ${k}`).toBeGreaterThan(0);
+    }
+    for (const k of ['maxHp', 'attackDamage'] as const) expect(innae.stats.growth?.[k] ?? 0, `growth ${k}`).toBeGreaterThan(0);
+    expect(innae.kind).toBe('hero');
+    expect(innae.selectable).toBe(true);
+    expect(Object.keys(innae.abilities ?? {}).sort()).toEqual(['E', 'Q', 'R', 'W']);
+    expect(innae.passives).toHaveLength(1);
   });
 });

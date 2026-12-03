@@ -47,7 +47,7 @@ A hero who dies during a wave stays dead for the rest of that wave and spectates
 ## Picks
 No limitations for now. Any player can pick any hero, and duplicates are allowed.
 
-## Launch roster (2 heroes, placeholders)
+## Launch roster (2 heroes)
 *As built (M7):* the roster is `HERO_DEFS` in `data/heroes/` (`registry.heroes()`: the unit defs marked `selectable`). The placeholder hero (`unit.dummy`, the default) and Innae (`unit.innae`, her full kit below) are both pickable.
 Each hero needs a full ability design (numbers in data) before implementation.
 
@@ -55,21 +55,23 @@ Each hero needs a full ability design (numbers in data) before implementation.
 |---|---|---|---|---|
 | **Innae** | DPS/Bruiser | Melee | Vampire fighter, using her claws and blood magic to tear through the enemies| P: *Ravenous Hunger*, the lower HP% character have, the more vampirism from abilities she have. · Q: *Evisceration*, dash to the point, deal damage to all enemies passed· W: *Vivisection*, W cone, cuts Q cooldown per target hit, max limit is 3 targets  · E: *Flay*, empowered autoattack, cuts cooldown on Q · R: *Blood Hunt*, hero becames untargetable, loses collision, damages all in aoe, centered on herself|
 
+| **Innae** | DPS/Bruiser | Melee | Vampire fighter, using her claws and blood magic to tear through the enemies| P: *Ravenous Hunger*, the lower HP% character have, the more vampirism from abilities she have. · Q: *Evisceration*, dash to the point, deal damage to all enemies passed· W: *Vivisection*, W cone, cuts Q cooldown per target hit, max limit is 3 targets  · E: *Flay*, empowered autoattack, cuts cooldown on Q · R: *Blood Hunt*, hero becames untargetable, loses collision, damages all in aoe, centered on herself|
+
 ### Innae (as built, M7)
 Melee vampire DPS/bruiser. No hero resource: her abilities cost nothing and are limited by cooldowns. All numbers are **draft** and live in `data/heroes/innae.ts`; "level" is the team level, AD her attack damage.
 
 | | Stats |
 |---|---|
-| **Base** | maxHp 640, hpRegen 3, AD 58, armor 24, MR 20, attackSpeed 0.85, attackRange 1.4, critMultiplier 1.75, moveSpeed 5.2, radius 0.5 |
+| **Base** | maxHp 600, hpRegen 3, AD 60, armor 24, MR 20, attackSpeed 0.85, attackRange 1.4, critMultiplier 1.75, moveSpeed 5, radius 0.5 |
 | **Growth per level** | maxHp 90, hpRegen 0.3, AD 4, armor 3.2, MR 1.5 |
 
 | Slot | Ability | What it does | Numbers |
 |---|---|---|---|
 | **P** | *Ravenous* | Ability vamp that rises as her HP falls: ability damage heals her for a share of it (always on). | abilityVamp = 0.10 + 0.30 × missing-HP fraction (10% at full HP, 32.5% at 25% HP, 40% at 0 HP) |
-| **Q** | *Evisceration* | Dash to a point (passes through units, stops at pillars and the arena edge); every enemy her path touches is hit once. | point, range 6; dash speed 22; hit width her radius + 0.3 on each side of the path (1.6 total); physical 30 + 8 × level + 0.9 AD; cooldown 8 s |
-| **W** | *Vivisection* | Claw cone in the aimed direction: hits every enemy in it; each enemy hit, at most 3, takes 1 s off Q's cooldown. | cone 60°, range 4; physical 25 + 6 × level + 0.7 AD; Q −1 s per enemy (max −3 s); cooldown 7 s |
-| **E** | *Flay* | Resets her attack timer; her next auto-attack within 5 s deals bonus damage and takes 2 s off Q's cooldown. Unused, it expires. | bonus physical 20 + 5 × level + 0.6 AD; Q −2 s; window 5 s; cooldown 6 s |
-| **R** | *Blood Hunt* | For 4 s she is untargetable and passes through units, pulsing damage around her every 0.5 s (8 pulses). She can move, attack and cast during it. Damage over time already on her keeps ticking. | unlocks at team level 5; radius 3; physical 15 + 4 × level + 0.35 AD per pulse; cooldown 60 s |
+| **Q** | *Evisceration* | Dash to a point (passes through units, stops at pillars and the arena edge); every enemy her path touches is hit once. A dash that ends inside a unit (e.g. aimed at an enemy) carries on to that unit's far side, along the dash. | point, range 6; dash speed 22; hit width her radius + 0.3 on each side of the path (1.6 total); physical 35 + 8 × level + 1.0 AD; cooldown 8 s |
+| **W** | *Vivisection* | Claw cone in the aimed direction: hits every enemy in it; each enemy hit, at most 3, takes 1 s off Q's cooldown. | cone 60°, range 4; physical 1 + 1 × level + 0.5 AD; Q −1 s per enemy (max −3 s); cooldown 7 s |
+| **E** | *Flay* | Resets her attack timer; her next auto-attack within 5 s deals bonus damage and takes 2 s off Q's cooldown. Unused, it expires. | bonus physical 1.25 AD (no flat or level part); Q −2 s; window 5 s; cooldown 6 s |
+| **R** | *Blood Hunt* | For 2 s she is untargetable and passes through units, pulsing damage around her every 0.25 s (8 pulses). She can move, attack and cast during it. Damage over time already on her keeps ticking. | unlocks at team level 5; radius 3; physical 10 + 0.15 AD per pulse (no level part); cooldown 60 s |
 
 Interactions: Q/W hits and R's pulses are ability damage (their effect chain starts with an ability), so Ravenous heals from them. Flay's bonus belongs to an auto-attack chain, so it heals by lifesteal (she has none without items), never by Ravenous.
 

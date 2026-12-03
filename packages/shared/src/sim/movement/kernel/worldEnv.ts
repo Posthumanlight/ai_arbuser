@@ -5,8 +5,13 @@ import type { SimServices } from '../../context';
 import { isPhasing } from '../../status/ccFlags';
 import { NeighbourFill, type MovementEnv, type NeighbourBuf } from './env';
 
-/** Server MovementEnv over the ECS world + spatial hash. Phasing units (CcFlags) are skipped both ways. */
-export function createWorldEnv(world: World, services: SimServices): MovementEnv {
+/**
+ * Server MovementEnv over the ECS world + spatial hash. Phasing units (CcFlags) are skipped both ways.
+ * `solidSelf`: the queried unit counts as solid even while it phases, so it still sees the solid units around it
+ * (a dash placing its unit off the bodies it ends on, while the dash still phases it).
+ */
+export function createWorldEnv(world: World, services: SimServices, opts: { readonly solidSelf?: boolean } = {}): MovementEnv {
+  const solidSelf = opts.solidSelf === true;
   const near: EntityId[] = [];
   const fill = new NeighbourFill(); // keeps the nearest when more units than the buffer holds
   return {
@@ -17,7 +22,7 @@ export function createWorldEnv(world: World, services: SimServices): MovementEnv
       // Phasing ignores unit collision both ways: a phasing unit has no neighbours and is nobody's neighbour.
       // The lookups run only while some unit phases (CcFlagsSystem's count): usually none does.
       const anyPhasing = services.ccCounts.phasing > 0;
-      if (anyPhasing && isPhasing(world, self as EntityId)) {
+      if (anyPhasing && !solidSelf && isPhasing(world, self as EntityId)) {
         fill.end();
         return;
       }

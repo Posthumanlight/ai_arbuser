@@ -92,7 +92,7 @@ docs/adr/           Decision records — the *why*
 - **A wipe loses the wave, not the match**: the team's creeps are removed, it gets no round-clear reward, and its heroes revive at the next Prep. Heroes who die stay dead until the next Prep. Every team plays all 12 rounds.
 - **Team XP and team level per team** (uncapped, shared by the team's 3 heroes). There are no ability ranks: ability numbers are formulas over team level and stats, e.g. `damage = 5 × level + attackDamage` (ADR 0008). Gold is individual. The shop is open only between rounds.
 - PvE progress and PvP results award **team score**; teams are ranked 1st–4th at the end (players also see their own contribution). PvP gives rewards only and never weakens a team's PvE.
-- *As built (M6): lobby with team slots, the match loop Prep → chunked Wave → End, per-team level and score. PvP fights come in M7 (the PvP phase passes straight through).*
+- *As built (M6): lobby with team slots, the match loop Prep → chunked Wave → End, per-team level and score. PvP fights come in M9 (the PvP phase passes straight through; M8 is the match map).*
 - Exact rules: [docs/design/match-flow.md](docs/design/match-flow.md). When code and docs disagree, ask.
 
 ### v1 scope

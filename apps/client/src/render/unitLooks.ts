@@ -1,7 +1,8 @@
+import { visualDef } from '@arena/shared';
+
 /**
- * Client-side visual table (client.md): what each synced `visual` id looks like with the grey-box
- * placeholder mesh. Data, keyed by the unit def's `visual`, so a new look is a new row and never a check on
- * a hero or unit id. Replaced by the skinned-model ViewFactory (ADR 0012) when real models land.
+ * What a synced `visual` id looks like with the grey-box placeholder mesh. Read from the shared `VISUAL_DEFS`
+ * (the single visual table, ADR 0012), so a new look is a new data row and never a check on a hero or unit id.
  */
 export interface UnitLook {
   /** Body tint (sRGB hex), multiplied into the shared body material per instance. */
@@ -10,16 +11,9 @@ export interface UnitLook {
 
 export const DEFAULT_LOOK: UnitLook = { body: 0xb5b9c0 };
 
-/** One row per shipped visual id (a test checks every unit def has one). */
-export const UNIT_LOOKS: Readonly<Record<string, UnitLook>> = {
-  'placeholder.unit': DEFAULT_LOOK,
-  /** Innae: a deep crimson, the vampire. */
-  'placeholder.innae': { body: 0x9e1f3c },
-  'placeholder.chaser': DEFAULT_LOOK,
-  'placeholder.boss': DEFAULT_LOOK,
-};
-
-/** The look of a visual id; unknown (or not yet synced) ids get the default. */
+/** The look of a visual id; unknown (or not yet synced) ids get the default. A skinned visual uses its placeholder tint. */
 export function unitLook(visualId: string | undefined): UnitLook {
-  return (visualId !== undefined ? UNIT_LOOKS[visualId] : undefined) ?? DEFAULT_LOOK;
+  const def = visualId !== undefined ? visualDef(visualId) : undefined;
+  if (!def) return DEFAULT_LOOK;
+  return { body: def.kind === 'skinned' ? def.placeholderBody : def.body };
 }

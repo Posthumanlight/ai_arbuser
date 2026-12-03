@@ -1,8 +1,9 @@
-import { describe, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { EntityId } from '../../ecs';
 import { INNAE_BLOOD_HUNT, INNAE_BLOOD_HUNT_STATUS, INNAE_UNIT } from '../../data/heroes/innae';
 import { MATCH_MAP } from '../../data/maps/match';
 import { buildRegistry } from '../../data/registry';
+import { evaluateScalar } from '../../data/scalar';
 import { ROUNDS } from '../../data/rounds';
 import { HERO_TEAMS, teamArena } from '../../data/teams';
 import { UNIT_DEFS } from '../../data/units';
@@ -22,16 +23,17 @@ declare const console: { log(message: string): void };
 const PER_ARENA = WAVES.maxAlivePerArena; // the chunk cap: 40 creeps per arena
 const WARMUP_TICKS = 100;
 const SAMPLE_TICKS = 400;
-/** Bench-only haste so R's cooldown (60 s) drops below its 4 s duration: recast before expiry keeps R up. */
-const BENCH_HASTE = 1500;
-const R_DURATION_TICKS = secondsToTicks(4);
+/** R's duration and its recast period: recast this many ticks before it would expire, so R never lapses. */
+const R_DURATION_TICKS = secondsToTicks(INNAE_BLOOD_HUNT_STATUS.duration ?? 0);
+const R_RECAST_LEAD_TICKS = 4;
+const R_RECAST_TICKS = R_DURATION_TICKS - R_RECAST_LEAD_TICKS;
 /** Heroes walk back and forth through their crowd (phasing) every this many ticks. */
 const WALK_TICKS = 40;
 const R_PULSE_ORIGIN = `status:${INNAE_BLOOD_HUNT_STATUS.id}`;
 
 /**
- * M7 acceptance 9 (report only, no gate): a full room of 12 Innae heroes (4 teams × 3, MATCH_MAP, team level 5),
- * each keeping R Blood Hunt up (untargetable, phasing, a 3-unit pulse every 0.5 s) and walking through a crowd of
+ * M7 acceptance 9 (report only, no gate): a full room of 12 Innae heroes (4 teams × 3, MATCH_MAP, at R's unlock level),
+ * each keeping R Blood Hunt up (untargetable, phasing, pulsing; duration, cooldown and pulses from the data) and walking through a crowd of
  * 40 chasers per arena packed around the team (HP raised so the crowd survives the pulses). Reports the whole
  * step, the movement phase and the status + effects phases (pulses, selections, damage, vampirism).
  */
@@ -52,7 +54,14 @@ function measure(): { movement: number[]; pulses: number[]; step: number[]; dama
   for (const team of HERO_TEAMS) rosters[team] = [0, 1, 2].map((i) => ({ player: `${team}-${i}` as PlayerId, heroId: INNAE_UNIT.id }));
   const heroes = sim.startMatch(rosters);
   for (const team of HERO_TEAMS) while (sim.progress.teamLevel(team) < (INNAE_BLOOD_HUNT.unlockLevel ?? 1)) sim.progress.grantTeamXp(team, sim.progress.xpToLevelUp(team));
-  for (const hero of heroes.values()) sim.stats.addModifier(hero, { stat: 'abilityHaste', op: 'flat', value: BENCH_HASTE, source: 'bench' });
+  // Bench-only haste, from the data: R's hasted cooldown (`ticks × 100 / (100 + haste)`) fits in the recast period.
+  for (const team of HERO_TEAMS) for (const i of [0, 1, 2]) {
+    const hero = heroes.get(`${team}-${i}` as PlayerId)!;
+    const level = sim.progress.teamLevel(team);
+    const cooldownTicks = secondsToTicks(evaluateScalar(INNAE_BLOOD_HUNT.cooldown, level, (k) => sim.stats.get(hero, k)));
+    const haste = Math.ceil((cooldownTicks * 100) / R_RECAST_TICKS) - 100;
+    sim.stats.addModifier(hero, { stat: 'abilityHaste', op: 'flat', value: Math.max(0, haste), source: 'bench' });
+  }
 
   // A crowd of 40 around each team's heroes.
   const centres = new Map<PlayerId, { x: number; y: number }>();
@@ -83,8 +92,8 @@ function measure(): { movement: number[]; pulses: number[]; step: number[]; dama
     inbox.length = 0;
     const t = sim.tick + 1;
     for (const [player, c] of centres) {
-      // Recast R just before it would expire (cooldown with the bench haste < duration).
-      if ((t - firstTick) % (R_DURATION_TICKS - 4) === 0) inbox.push({ player, seq: seq++, intent: { type: 'cast', slot: 'R', x: c.x, y: c.y } });
+      // Recast R just before it would expire (cooldown with the bench haste ≤ the recast period).
+      if ((t - firstTick) % R_RECAST_TICKS === 0) inbox.push({ player, seq: seq++, intent: { type: 'cast', slot: 'R', x: c.x, y: c.y } });
       if (t % WALK_TICKS === 0) {
         const side = (t / WALK_TICKS) % 2 === 0 ? 1 : -1;
         inbox.push({ player, seq: seq++, intent: { type: 'moveTo', x: c.x + side * 3, y: c.y } });
@@ -116,6 +125,8 @@ const fmt = (name: string, s: number[]) => {
 describe('Innae room (MATCH_MAP, 12 Innae with R up, walking through 4 × 40 chasers)', () => {
   it('reported', () => {
     const { movement, pulses, step, damage, rUptime } = measure();
+    // Not a perf gate: checks the scenario is the one named (R really kept up, so every hero phases throughout).
+    expect(rUptime).toBeGreaterThanOrEqual(0.99);
     console.log(
       `innae ${fmt('movement', movement)}; ${fmt('status+effects', pulses)}; ${fmt('step', step)}; R uptime ${(rUptime * 100).toFixed(1)}%, ${damage} pulse hits in ${SAMPLE_TICKS} ticks (reported, no gate)\n`,
     );

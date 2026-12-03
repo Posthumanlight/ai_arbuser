@@ -244,6 +244,42 @@ describe('dash effect', () => {
     expect(crowd.map((e) => t.pos(e))).toEqual(before);
   });
 
+  describe('a dash that ends on a unit continues beyond it along the dash (final review I1)', () => {
+    const TOUCH = DASHER.radius + POST.radius;
+    /** Hero position as (along, across) the unit direction (dx, dy). */
+    const frame = (p: { x: number; y: number }, dx: number, dy: number) => ({ along: p.x * dx + p.y * dy, across: -p.x * dy + p.y * dx });
+
+    it.each([
+      ['west', -1, 0],
+      ['east', 1, 0],
+      ['north', 0, 1],
+    ])('%s onto an enemy centre: ends touching its far surface, on the dash line, nobody overlapping', (_name, dx, dy) => {
+      const t = world({ combat: false });
+      const h = hero(t);
+      const target = post(t, 3 * dx, 3 * dy);
+      t.step();
+      const before = t.pos(target);
+      dashTo(t, h, 3 * dx, 3 * dy);
+      expect(dashing(t, h)).toBe(false);
+      const f = frame(t.pos(h), dx, dy);
+      expect(f.along).toBeCloseTo(3 + TOUCH, 5);
+      expect(f.across).toBeCloseTo(0, 5);
+      expect(worstOverlap(t)).toBeLessThan(1e-6);
+      expect(t.pos(target)).toEqual(before); // only the dasher moved
+    });
+
+    it('a range-clamped dash that stops short of the body centre still ends beyond it, not back toward its start', () => {
+      const t = world({ combat: false });
+      const h = hero(t);
+      const target = post(t, -(RANGE + 0.3), 0); // the clamped end (−6, 0) lies inside its body, 0.3 short of the centre
+      t.step();
+      dashTo(t, h, -(RANGE + 0.3), 0);
+      expect(t.pos(h).x).toBeCloseTo(t.pos(target).x - TOUCH, 5);
+      expect(t.pos(h).y).toBeCloseTo(0, 5);
+      expect(worstOverlap(t)).toBeLessThan(1e-6);
+    });
+  });
+
   it('is phasing while it lasts, so it passes a line of units (pillars still stop it)', () => {
     const t = world({ combat: false });
     const h = hero(t);

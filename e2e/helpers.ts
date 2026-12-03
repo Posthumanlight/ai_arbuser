@@ -21,6 +21,14 @@ export interface UnitInfo {
   y: number;
 }
 
+export interface AbilitySlotInfo {
+  slot: string;
+  id: string | null;
+  locked: boolean;
+  cooldownFrac: number;
+  kind: string;
+}
+
 type DebugApi = {
   ownPosition(): Vec2 | null;
   entityCount(): number;
@@ -35,6 +43,9 @@ type DebugApi = {
   teamXp(): number;
   gold(): number;
   slots(): (string | null)[];
+  predictedPosition(): Vec2 | null;
+  abilitySlots(): AbilitySlotInfo[];
+  ownFlags(): { targetable: boolean; phasing: boolean } | null;
   send(type: string, message: unknown): void;
 };
 
@@ -64,6 +75,16 @@ export const gold = (page: Page): Promise<number> => page.evaluate(() => (window
 export const slots = (page: Page): Promise<(string | null)[]> => page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.slots() ?? []);
 export const debugSend = (page: Page, type: string, message: unknown = {}): Promise<void> =>
   page.evaluate(([t, m]) => (window as unknown as { __debug?: DebugApi }).__debug?.send(t, m), [type, message] as const);
+
+/** Rendered (client-predicted) position of the own unit. */
+export const predictedPosition = (page: Page): Promise<Vec2 | null> =>
+  page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.predictedPosition() ?? null);
+/** The ability bar model per castable slot, as the buttons show it. */
+export const abilitySlots = (page: Page): Promise<AbilitySlotInfo[]> =>
+  page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.abilitySlots() ?? []);
+/** Own synced ccFlags (targetable, phasing). */
+export const ownFlags = (page: Page): Promise<{ targetable: boolean; phasing: boolean } | null> =>
+  page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.ownFlags() ?? null);
 
 export const drawCalls = (page: Page): Promise<number> =>
   page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.drawCalls() ?? 0);

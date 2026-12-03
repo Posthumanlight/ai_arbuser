@@ -5,6 +5,7 @@ import {
   createHeading,
   createNeighbourBuf,
   createStepResult,
+  freeSpot,
   integrateStep,
   moveDirection,
   moveTarget,
@@ -100,9 +101,10 @@ export interface StepMemo {
  * as the server (InputAdapter → IntentIngest → Path/Steering/Integrate systems):
  * frame → command (`readMoveFrame`), goal update, then point/dir steering, TTC avoidance against the
  * mirrored neighbours and MOBA-style resolution (slide or stay). A synced dash (`dashView`) takes over
- * from steering for the ticks the server's ForcedMotionSystem moves the unit (predictDash). Not modelled
- * (the server corrects them through reconciliation): occupancy-aware path costs, crowd replans, the path
- * budget, the free-spot placement when phasing ends.
+ * from steering for the ticks the server's ForcedMotionSystem moves the unit (predictDash); where it ends
+ * inside units, the hero is placed past them along the dash with the server's `freeSpot` (mirrored units).
+ * Not modelled (the server corrects them through reconciliation): occupancy-aware path costs, crowd replans,
+ * the path budget, the free-spot check when a phasing status ends.
  */
 export class HeroStepper {
   private readonly nb = createNeighbourBuf(NEIGHBOUR_CAPACITY);
@@ -114,6 +116,7 @@ export class HeroStepper {
   private planning: PredictedHero | null = null;
   private readonly plan = (): readonly Vec2[] | null => this.planPath(this.planning!);
   private readonly target = { x: 0, y: 0, r: 0 };
+  private readonly dashDir: Vec2 = { x: 0, y: 0 };
 
   constructor(
     private readonly env: MovementEnv,
@@ -124,6 +127,8 @@ export class HeroStepper {
     private readonly lookup: UnitLookup = () => false,
     /** Whether an active enemy is within the hero's attack range (attack-move holds to fight). */
     private readonly enemyInRange: (h: PredictedHero) => boolean = () => false,
+    /** Env for the dash-end placement: sees the solid units around the hero although its synced flags say it phases. */
+    private readonly placeEnv: MovementEnv = env,
   ) {}
 
   /** The fastest synced moveSpeed among mirrored units (the server uses its live max the same way). */
@@ -150,7 +155,10 @@ export class HeroStepper {
     // A dash suspends steering (the goal is kept) and moves the hero itself, as the server's ForcedMotionSystem.
     const d = predictDashTick(h, dash, serverTick, dt, this.env);
     if (d === 'hold' || d === 'dash') return;
-    if (d === 'ended') this.afterDash(h);
+    if (d === 'ended') {
+      this.placeAfterDash(h);
+      this.afterDash(h);
+    }
     let dx = 0;
     let dy = 0;
     let speed = 0;
@@ -196,6 +204,15 @@ export class HeroStepper {
     h.x = this.result.x;
     h.y = this.result.y;
     if (this.result.faced) h.facing = this.result.facing;
+  }
+
+  /** The server's dash-end placement (ForcedMotionSystem): off the units it ended on, along the dash (it faces the dash). */
+  private placeAfterDash(h: PredictedHero): void {
+    this.dashDir.x = Math.cos(h.facing);
+    this.dashDir.y = Math.sin(h.facing);
+    const spot = freeSpot(this.placeEnv, h, h.radius, h.zone, h.self, this.dashDir);
+    h.x = spot.x;
+    h.y = spot.y;
   }
 
   /** The server's endForcedMotion: progress tracking resets and a kept point goal is planned from where the dash ended. */

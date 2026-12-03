@@ -20,6 +20,8 @@ import { shapeBounds, shapesOverlap } from './maps/shapes';
 import type { RoundDef } from './rounds';
 import { isDecreasing, SELF_RATIO_KEYS, type Scalar } from './scalar';
 import { STAT_CLAMPS } from './stats';
+import { VISUAL_DEFS } from './visuals';
+import { CHARACTER_VISUAL_ID, characterModelPath, type ClipMeta, type VisualDef } from './visuals/types';
 
 const KNOWN_STATS: ReadonlySet<string> = new Set(STAT_KEYS);
 
@@ -268,6 +270,47 @@ function validateRounds(rounds: readonly RoundDef[], units: ReadonlyMap<string, 
   });
 }
 
+const REQUIRED_CLIPS = ['idle', 'run', 'death'] as const;
+
+/** A clip's timing data: finite non-negative hitTime(s), a positive speed, a range with `0 <= start < end`. */
+function validateClip(where: string, m: ClipMeta, errors: string[]): void {
+  if (!m.clip) errors.push(`${where}: clip needs a name`);
+  const times = [m.hitTime, ...Object.values(m.variantHitTimes ?? {})];
+  for (const t of times) if (t !== undefined && !(Number.isFinite(t) && t >= 0)) errors.push(`${where}: hitTime must be a finite number ≥ 0`);
+  if (m.fit === 'windup' && m.hitTime === undefined) errors.push(`${where}: a windup-fit clip needs hitTime`);
+  if (m.speed !== undefined && !(Number.isFinite(m.speed) && m.speed > 0)) errors.push(`${where}: speed must be positive`);
+  if (m.range) {
+    const [a, b] = m.range;
+    if (!(Number.isFinite(a) && Number.isFinite(b) && a >= 0 && a < b)) errors.push(`${where}: range must satisfy 0 ≤ start < end`);
+  }
+  for (const v of Object.keys(m.variantHitTimes ?? {})) if (!(m.variants ?? []).includes(v)) errors.push(`${where}: variantHitTimes names '${v}', which is not a variant`);
+}
+
+/**
+ * Visuals: unique ids; a skinned one uses the character id pattern and its model path, has a positive scale and
+ * walkBelow, the idle/run/death clips, a hitTime on its attack and valid clip timing. (The range lying inside the
+ * clip is checked by the asset pipeline, which knows clip lengths.)
+ */
+function validateVisuals(visuals: readonly VisualDef[], errors: string[]): Map<string, VisualDef> {
+  const byId = new Map<string, VisualDef>();
+  for (const v of visuals) {
+    if (byId.has(v.id)) errors.push(`${v.id}: duplicate visual id`);
+    byId.set(v.id, v);
+    if (v.kind === 'placeholder') continue;
+    if (!CHARACTER_VISUAL_ID.test(v.id)) errors.push(`${v.id}: a skinned visual id must match CHARACTER_VISUAL_ID (c<N>_<slug>)`);
+    if (v.model !== characterModelPath(v.id)) errors.push(`${v.id}: model must be '${characterModelPath(v.id)}'`);
+    if (!(Number.isFinite(v.scale) && v.scale > 0)) errors.push(`${v.id}: scale must be positive`);
+    if (!Number.isFinite(v.yawOffset)) errors.push(`${v.id}: yawOffset must be finite`);
+    if (!(Number.isFinite(v.walkBelow) && v.walkBelow >= 0)) errors.push(`${v.id}: walkBelow must be ≥ 0`);
+    for (const role of REQUIRED_CLIPS) if (!v.clips[role]) errors.push(`${v.id}: missing the '${role}' clip`);
+    if (v.clips.attack && v.clips.attack.hitTime === undefined) errors.push(`${v.id}: the attack clip needs hitTime`);
+    if (v.actions.attack && v.actions.attack.hitTime === undefined) errors.push(`${v.id}: the attack action needs hitTime`);
+    for (const [role, m] of Object.entries(v.clips)) if (m) validateClip(`${v.id}.clips.${role}`, m, errors);
+    for (const [key, m] of Object.entries(v.actions)) if (m) validateClip(`${v.id}.actions.${key}`, m, errors);
+  }
+  return byId;
+}
+
 export interface DataRegistry {
   unit(id: string): UnitDef;
   units(): readonly UnitDef[];
@@ -298,8 +341,11 @@ export function buildRegistry(raw: {
   resources?: readonly ResourceDef[];
   /** Match rounds (server matches pass ROUNDS). Omitted: none (sandbox). */
   rounds?: readonly RoundDef[];
+  /** Visual table (what units look like, ADR 0012). Omitted: VISUAL_DEFS. */
+  visuals?: readonly VisualDef[];
 }): DataRegistry {
   const errors: string[] = [];
+  const visualById = validateVisuals(raw.visuals ?? VISUAL_DEFS, errors);
   const abilities = raw.abilities ?? ABILITY_DEFS;
   const items = raw.items ?? ITEM_DEFS;
   const statuses = raw.statuses ?? STATUS_DEFS;
@@ -332,6 +378,7 @@ export function buildRegistry(raw: {
       errors.push(`${u.id}: radius ${u.radius} exceeds the map's navClearance ${raw.map.navClearance} (paths would not fit it)`);
     }
     validateStats(u, errors);
+    if (!visualById.has(u.visual)) errors.push(`${u.id}: unknown visual '${u.visual}'`);
     if (u.attack && !(u.attack.windupFrac > 0 && u.attack.windupFrac < 1)) errors.push(`${u.id}: attack windupFrac must be in (0, 1)`);
     for (const [slot, id] of Object.entries(u.abilities ?? {})) {
       if (id === undefined) continue;

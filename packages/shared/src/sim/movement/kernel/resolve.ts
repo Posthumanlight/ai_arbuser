@@ -5,7 +5,8 @@ import { clampToZone } from '../zoneClamp';
 import { createNeighbourBuf, type MovementEnv, type NeighbourBuf } from './env';
 
 const ITERATIONS = 3;
-const OVERLAP_EPS = 1e-6;
+/** Overlap tolerance: bodies closer than the sum of radii by more than this overlap (touching does not). */
+export const OVERLAP_EPS = 1e-6;
 /** Neighbours may have moved since the spatial index was built (<= one step); pad the query. */
 export const QUERY_PAD = 0.5;
 const SCRATCH_CAPACITY = 256;

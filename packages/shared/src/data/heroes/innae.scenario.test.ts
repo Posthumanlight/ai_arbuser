@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { EntityId } from '../../ecs';
+import { evaluateScalar, type Scalar } from '../scalar';
+import { secondsToTicks, TICK_RATE } from '../../sim/phases';
+import type { StatKey } from '../../sim/stats/stats';
 import { createTestWorld, type TestWorld } from '../../testing/createTestWorld';
 import { OPEN_ARENA_MAP } from '../../testing/fixtures';
 import { AbilitySet } from '../../sim/abilities/abilitySet';
@@ -11,23 +14,66 @@ import type { PlayerId } from '../../sim/intents/types';
 import { CcFlags } from '../../sim/status/ccFlags';
 import { Statuses } from '../../sim/status/statuses';
 import { RESPAWN_SECONDS } from '../combat';
+import { CINDER_BURN } from '../statuses/cinderBurn';
 import { CHASER_UNIT } from '../units/chaser';
 import { DUMMY_UNIT } from '../units/dummy';
 import type { UnitDef } from '../units/types';
-import { INNAE_BLOOD_HUNT, INNAE_EVISCERATION, INNAE_FLAY, INNAE_UNIT, INNAE_VIVISECTION } from './innae';
+import { INNAE_BLOOD_HUNT, INNAE_BLOOD_HUNT_STATUS, INNAE_EVISCERATION, INNAE_FLAY, INNAE_FLAY_STATUS, INNAE_RAVENOUS_STATUS, INNAE_UNIT, INNAE_VIVISECTION } from './innae';
 
 /**
  * Milestone M7 acceptance 7: Innae's kit, played through the real cast/attack/status pipeline (data only).
  * Targets are armorless posts with lots of HP, so a hit removes exactly its Scalar amount.
+ * Every expected number is derived from the data defs (Scalars via `evaluateScalar`, durations and
+ * intervals from the def fields), so balance tweaks do not break these tests; a broken mechanic still does.
  */
 const P = 'p' as PlayerId;
 const ENEMY_PLAYER = 'e' as PlayerId;
-const AD = 58; // her base attack damage (level 1)
 const POST: UnitDef = { ...CHASER_UNIT, id: 'unit.t7-post', brain: undefined, attack: undefined, stats: { base: { ...CHASER_UNIT.stats.base, maxHp: 5000, armor: 0 } } };
 
-const Q_HIT = 30 + 8 * 1 + 0.9 * AD;
-const W_HIT = 25 + 6 * 1 + 0.7 * AD;
-const FLAY_BONUS = 20 + 5 * 1 + 0.6 * AD;
+/** Narrowing helpers: the data shapes this file reads (a wrong shape fails loudly instead of testing nothing). */
+function need<T>(v: T | undefined, what: string): T {
+  if (v === undefined) throw new Error(`innae data shape changed: ${what}`);
+  return v;
+}
+const qDash = need(INNAE_EVISCERATION.effects.find((e) => e.type === 'dash'), 'Q dash');
+if (qDash.type !== 'dash') throw new Error('unreachable');
+const Q_AMOUNT = need(qDash.onPass.flatMap((e) => (e.type === 'damage' ? [e.amount] : []))[0], 'Q damage');
+const Q_RANGE = qDash.range.base ?? 0;
+const wSelect = need(INNAE_VIVISECTION.effects.find((e) => e.type === 'select'), 'W damage select');
+if (wSelect.type !== 'select') throw new Error('unreachable');
+const W_AMOUNT = need(wSelect.effects.flatMap((e) => (e.type === 'damage' ? [e.amount] : []))[0], 'W damage');
+const wCut = need(INNAE_VIVISECTION.effects.flatMap((e) => (e.type === 'select' ? e.effects : [])).find((e) => e.type === 'reduceCooldown'), 'W cooldown cut');
+if (wCut.type !== 'reduceCooldown') throw new Error('unreachable');
+const W_MAX_COUNTED = need(INNAE_VIVISECTION.effects.flatMap((e) => (e.type === 'select' && e.selector.kind === 'cone' && e.selector.max !== undefined ? [e.selector.max] : []))[0], 'W max counted');
+const W_CUT_TICKS = secondsToTicks(wCut.seconds);
+const flayTrigger = need(INNAE_FLAY_STATUS.triggers?.[0], 'Flay trigger');
+const FLAY_BONUS_AMOUNT = need(flayTrigger.effects.flatMap((e) => (e.type === 'damage' ? [e.amount] : []))[0], 'Flay bonus');
+const flayCut = need(flayTrigger.effects.find((e) => e.type === 'reduceCooldown'), 'Flay cooldown cut');
+if (flayCut.type !== 'reduceCooldown') throw new Error('unreachable');
+const FLAY_CUT_TICKS = secondsToTicks(flayCut.seconds);
+const FLAY_DURATION = need(INNAE_FLAY_STATUS.duration, 'Flay duration');
+const R_DURATION = need(INNAE_BLOOD_HUNT_STATUS.duration, 'Blood Hunt duration');
+const R_PERIODIC = need(INNAE_BLOOD_HUNT_STATUS.periodic, 'Blood Hunt periodic');
+const R_INTERVAL = R_PERIODIC.interval;
+const R_PULSE_TICKS = secondsToTicks(R_INTERVAL);
+const R_DURATION_TICKS = secondsToTicks(R_DURATION);
+const R_PULSES = Math.floor(R_DURATION / R_INTERVAL + 1e-9);
+const R_RADIUS = need(
+  R_PERIODIC.effects.flatMap((e) => (e.type === 'select' && e.selector.kind === 'circle' ? [e.selector.radius.base ?? 0] : []))[0],
+  'Blood Hunt radius',
+);
+const R_PULSE_AMOUNT = need(
+  R_PERIODIC.effects.flatMap((e) => (e.type === 'select' ? e.effects : [])).flatMap((e) => (e.type === 'damage' ? [e.amount] : []))[0],
+  'Blood Hunt pulse',
+);
+const W_RANGE = INNAE_VIVISECTION.range.base ?? 0;
+const R_UNLOCK = need(INNAE_BLOOD_HUNT.unlockLevel, 'R unlock level');
+const Q_COOLDOWN_TICKS = secondsToTicks(INNAE_EVISCERATION.cooldown.base ?? 0);
+const R_COOLDOWN_TICKS = secondsToTicks(INNAE_BLOOD_HUNT.cooldown.base ?? 0);
+const BURN_TICKS = secondsToTicks(need(CINDER_BURN.periodic, 'burn periodic').interval);
+const ravValue = need(INNAE_RAVENOUS_STATUS.modifiers?.[0]?.value, 'Ravenous modifier');
+if (typeof ravValue === 'number') throw new Error('innae data shape changed: Ravenous modifier is a Scalar');
+const RAV: Scalar = ravValue;
 
 const Q_ORIGIN = `ability:${INNAE_EVISCERATION.id}`;
 const W_ORIGIN = `ability:${INNAE_VIVISECTION.id}`;
@@ -44,6 +90,11 @@ function rig(at = { x: 0, y: 0 }): { t: TestWorld; innae: EntityId } {
   t.step();
   return { t, innae };
 }
+/** A Scalar's value for her at the current team level and live stats (what the sim's `evaluateScalar` call computes). */
+const amountOf = (t: TestWorld, innae: EntityId, s: Scalar, level = t.sim.progress.teamLevel('team1')): number =>
+  evaluateScalar(s, level, (k: StatKey) => t.sim.stats.get(innae, k));
+/** Ravenous's ability vamp at a given missing-HP fraction. */
+const ravenousVamp = (missing: number): number => evaluateScalar(RAV, 1, () => 0, undefined, { hpFrac: 1 - missing, missingHpFrac: missing });
 const post = (t: TestWorld, x: number, y: number): EntityId => t.sim.spawnUnit(POST.id, { at: { x, y }, zone: 'arena', team: 'enemies' });
 function run(t: TestWorld, n: number): Ev[] {
   const out: Ev[] = [];
@@ -86,25 +137,25 @@ function levelTo(t: TestWorld, level: number): void {
 }
 
 describe('Innae Q Evisceration (dash)', () => {
-  it('hits a line of 3 once each for 30 + 8/level + 0.9 AD, stopping at range 6', () => {
+  it('hits a line of 3 once each for its Scalar damage, stopping at its range', () => {
     const { t, innae } = rig();
-    const line = [post(t, 1.5, 0), post(t, 3, 0), post(t, 4.5, 0)];
-    cast(t, 'Q', 20, 0); // beyond range: clamped to 6
+    const line = [post(t, Q_RANGE * 0.25, 0), post(t, Q_RANGE * 0.5, 0), post(t, Q_RANGE * 0.75, 0)];
+    cast(t, 'Q', Q_RANGE * 3, 0); // beyond range: clamped to it
     const evs = run(t, 20);
     const hits = byOrigin(evs, Q_ORIGIN);
     expect(hits.map((x) => x.e.target).sort()).toEqual([...line].sort());
-    for (const h of hits) expect(h.e.amount).toBeCloseTo(Q_HIT, 4);
-    expect(t.pos(innae).x).toBeCloseTo(6, 1);
+    for (const h of hits) expect(h.e.amount).toBeCloseTo(amountOf(t, innae, Q_AMOUNT), 4);
+    expect(t.pos(innae).x).toBeCloseTo(Q_RANGE, 1);
     const q = t.sim.world.getOrThrow(innae, AbilitySet).slots.Q!;
-    expect(q.readyAt - q.startedAt).toBe(160);
+    expect(q.readyAt - q.startedAt).toBe(Q_COOLDOWN_TICKS);
   });
 
-  it('hit width is her radius + 0.3 on each side of the path (a body overlapping it counts)', () => {
+  it("hit width is the dash's `width` across the path (a body overlapping it counts)", () => {
     const { t } = rig();
-    const pad = INNAE_UNIT.radius + 0.3 + POST.radius;
-    const inside = post(t, 3, pad - 0.1);
-    const outside = post(t, 3, -(pad + 0.1));
-    cast(t, 'Q', 6, 0);
+    const pad = qDash.width / 2 + POST.radius;
+    const inside = post(t, Q_RANGE / 2, pad - 0.1);
+    const outside = post(t, Q_RANGE / 2, -(pad + 0.1));
+    cast(t, 'Q', Q_RANGE, 0);
     const targets = byOrigin(run(t, 20), Q_ORIGIN).map((x) => x.e.target);
     expect(targets).toEqual([inside]);
     expect(targets).not.toContain(outside);
@@ -113,9 +164,10 @@ describe('Innae Q Evisceration (dash)', () => {
 
 describe('Innae W Vivisection (cone)', () => {
   /** Q on cooldown, then `n` posts in the 60° cone east of her, plus one behind her; W cast east. */
-  function wScenario(n: number): { evs: Ev[]; cut: number; inCone: EntityId[]; behind: EntityId } {
+  function wScenario(n: number): { evs: Ev[]; cut: number; inCone: EntityId[]; behind: EntityId; t: TestWorld; innae: EntityId } {
     const { t, innae } = rig();
     const h = qOnCooldown(t, innae);
+    const k = W_RANGE / 4; // the offsets below are laid out for range 4 and scale with it
     const offsets = [
       [2, 0],
       [3, 0.5],
@@ -123,28 +175,30 @@ describe('Innae W Vivisection (cone)', () => {
       [2, 1],
       [2, -1],
     ] as const;
-    const inCone = offsets.slice(0, n).map(([dx, dy]) => post(t, h.x + dx, h.y + dy));
-    const behind = post(t, h.x - 2, h.y);
+    const inCone = offsets.slice(0, n).map(([dx, dy]) => post(t, h.x + dx * k, h.y + dy * k));
+    const behind = post(t, h.x - 2 * k, h.y);
     t.step();
     const before = qReadyAt(t, innae);
-    cast(t, 'W', h.x + 4, h.y);
+    cast(t, 'W', h.x + W_RANGE, h.y);
     const evs = run(t, 1);
-    return { evs, cut: before - qReadyAt(t, innae), inCone, behind };
+    return { evs, cut: before - qReadyAt(t, innae), inCone, behind, t, innae };
   }
 
-  it('5 enemies in the cone: all are hit, and Q\'s cooldown drops by exactly 3 s (max 3 counted)', () => {
-    const { evs, cut, inCone, behind } = wScenario(5);
+  it("5 enemies in the cone: all are hit, and Q's cooldown drops by its per-hit cut for at most the counted maximum", () => {
+    const { evs, cut, inCone, behind, t, innae } = wScenario(5);
+    expect(W_MAX_COUNTED).toBeLessThan(5); // the cap must actually bite in this scenario
     const hits = byOrigin(evs, W_ORIGIN);
     expect(hits.map((x) => x.e.target).sort()).toEqual([...inCone].sort());
     expect(hits.map((x) => x.e.target)).not.toContain(behind);
-    for (const h of hits) expect(h.e.amount).toBeCloseTo(W_HIT, 4);
-    expect(cut).toBe(60);
+    for (const h of hits) expect(h.e.amount).toBeCloseTo(amountOf(t, innae, W_AMOUNT), 4);
+    expect(cut).toBe(W_CUT_TICKS * W_MAX_COUNTED);
   });
 
-  it('2 enemies in the cone cut Q by 2 s', () => {
+  it('2 enemies in the cone cut Q by two hits\' worth', () => {
     const { evs, cut } = wScenario(2);
+    expect(W_MAX_COUNTED).toBeGreaterThanOrEqual(2);
     expect(byOrigin(evs, W_ORIGIN)).toHaveLength(2);
-    expect(cut).toBe(40);
+    expect(cut).toBe(2 * W_CUT_TICKS);
   });
 });
 
@@ -159,9 +213,9 @@ describe('Innae E Flay (empowered auto)', () => {
     return { t, innae, target, h1 };
   }
 
-  it('resets the attack timer; the next hit adds 20 + 5/level + 0.6 AD, cuts Q by 2 s, and consumes the status', () => {
+  it('resets the attack timer; the next hit adds its bonus damage, cuts the Q cooldown, and consumes the status', () => {
     const { t, innae, target, h1 } = flayRig();
-    const period = 20 / 0.85; // her swing period in ticks
+    const period = TICK_RATE / need(INNAE_UNIT.stats.base.attackSpeed, 'attack speed'); // her swing period in ticks (no growth or item changes it here)
     cast(t, 'E', 0, 0);
     let qBefore = qReadyAt(t, innae);
     const evs = run(t, 1); // tick h1 + 1: E resolves (reset + status), Q untouched
@@ -177,9 +231,9 @@ describe('Innae E Flay (empowered auto)', () => {
     expect(bonus).toHaveLength(1);
     expect(bonus[0]!.tick).toBe(h2);
     expect(bonus[0]!.e.target).toBe(target);
-    expect(bonus[0]!.e.amount).toBeCloseTo(FLAY_BONUS, 4);
+    expect(bonus[0]!.e.amount).toBeCloseTo(amountOf(t, innae, FLAY_BONUS_AMOUNT), 4);
     expect(bonus[0]!.e.trace).toBe(`${ATTACK_ORIGIN} > ${FLAY_ORIGIN}`);
-    expect(qBefore - qReadyAt(t, innae)).toBe(40);
+    expect(qBefore - qReadyAt(t, innae)).toBe(FLAY_CUT_TICKS);
     expect(flayRemovals(evs).map((x) => (x.e as { reason: string }).reason)).toEqual(['removed']);
     expect(holds(t, innae, 'innae.flay')).toBe(false);
     // The following autos are plain.
@@ -205,15 +259,15 @@ describe('Innae E Flay (empowered auto)', () => {
     expect(heals.some((x) => x.e.origin === 'vamp:abilityVamp')).toBe(false);
   });
 
-  it('unused, the status expires after 5 s without a bonus', () => {
+  it('unused, the status expires after its duration without a bonus', () => {
     const { t, innae } = rig();
     cast(t, 'E', 0, 0);
-    const evs = run(t, 110);
+    const evs = run(t, secondsToTicks(FLAY_DURATION) + 10);
     const applied = evs.find((x) => x.e.type === 'statusApplied' && x.e.statusId === 'innae.flay')!;
     const removed = flayRemovals(evs);
     expect(removed).toHaveLength(1);
     expect((removed[0]!.e as { reason: string }).reason).toBe('expired');
-    expect(removed[0]!.tick).toBe(applied.tick + 100);
+    expect(removed[0]!.tick).toBe(applied.tick + secondsToTicks(FLAY_DURATION));
     expect(byOrigin(evs, FLAY_ORIGIN)).toHaveLength(0);
     expect(holds(t, innae, 'innae.flay')).toBe(false);
   });
@@ -232,7 +286,7 @@ describe('Innae E Flay (empowered auto)', () => {
     expect(byOrigin(evs, FLAY_ORIGIN).length).toBeLessThanOrEqual(1);
     // Consumed by that hit (not left to expire), exactly once.
     expect(flayRemovals(evs).map((x) => [x.tick, (x.e as { reason: string }).reason])).toEqual([[killTick, 'removed']]);
-    expect(qBefore - qReadyAt(t, innae)).toBe(40);
+    expect(qBefore - qReadyAt(t, innae)).toBe(FLAY_CUT_TICKS);
     expect(holds(t, innae, 'innae.flay')).toBe(false);
   });
 });
@@ -244,11 +298,11 @@ describe('Innae R Blood Hunt', () => {
     expect(rejections(run(t, 1))).toEqual(['locked']);
   });
 
-  it('8 pulses over 4 s for 15 + 4/level + 0.35 AD to enemies within 3; untargetable for her whole duration', () => {
+  it('pulses (duration / interval of them) for its Scalar damage to enemies in its radius; untargetable for her whole duration', () => {
     const { t, innae } = rig();
-    levelTo(t, 5);
-    const near = [post(t, 2, 0), post(t, 0, -2.5)];
-    const far = post(t, 4.5, 0);
+    levelTo(t, R_UNLOCK);
+    const near = [post(t, R_RADIUS * 0.65, 0), post(t, 0, -R_RADIUS * 0.8)];
+    const far = post(t, R_RADIUS * 1.5, 0);
     t.step();
     cast(t, 'R', 0, 0);
     const castEvs = run(t, 1);
@@ -256,32 +310,32 @@ describe('Innae R Blood Hunt', () => {
     expect(castEvs.some((x) => x.e.type === 'castCompleted' && x.e.abilityId === INNAE_BLOOD_HUNT.id)).toBe(true);
     const flags: { tick: number; targetable: boolean; phasing: boolean }[] = [];
     const evs: Ev[] = [];
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < R_DURATION_TICKS + 10; i++) {
       evs.push(...run(t, 1));
       const f = t.sim.world.getOrThrow(innae, CcFlags);
       flags.push({ tick: t.sim.tick, targetable: f.targetable, phasing: f.phasing });
     }
-    const ad5 = AD + 4 * 4;
-    const pulse = 15 + 4 * 5 + 0.35 * ad5;
+    const pulse = amountOf(t, innae, R_PULSE_AMOUNT);
     const pulses = dealt(evs).filter((x) => x.e.trace === R_TRACE);
     for (const e of near) {
       const mine = pulses.filter((x) => x.e.target === e);
-      expect(mine.map((x) => x.tick)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((k) => T + 10 * k));
+      expect(R_PULSES).toBeGreaterThan(1);
+      expect(mine.map((x) => x.tick)).toEqual(Array.from({ length: R_PULSES }, (_, i) => T + R_PULSE_TICKS * (i + 1)));
       for (const m of mine) expect(m.e.amount).toBeCloseTo(pulse, 4);
     }
     expect(pulses.filter((x) => x.e.target === far)).toHaveLength(0);
-    // Flags fold one tick after the cast and clear on the expiry tick (T + 80).
+    // Flags fold one tick after the cast and clear on the expiry tick (T + duration).
     for (const f of flags) {
-      const on = f.tick >= T + 1 && f.tick < T + 80;
+      const on = f.tick >= T + 1 && f.tick < T + R_DURATION_TICKS;
       expect({ tick: f.tick, targetable: f.targetable, phasing: f.phasing }).toEqual({ tick: f.tick, targetable: !on, phasing: on });
     }
     const r = t.sim.world.getOrThrow(innae, AbilitySet).slots.R!;
-    expect(r.readyAt - r.startedAt).toBe(1200);
+    expect(r.readyAt - r.startedAt).toBe(R_COOLDOWN_TICKS);
   });
 
   it('enemy creeps drop her, enemy skillshots pass through her, and a DoT already on her keeps ticking', () => {
     const { t, innae } = rig();
-    levelTo(t, 5);
+    levelTo(t, R_UNLOCK);
     const creep = t.sim.spawnUnit(CHASER_UNIT.id, { at: { x: 1.3, y: 0 }, zone: 'arena', team: 'enemies' });
     const rival = t.spawn({ x: -7, y: 0 }, { owner: ENEMY_PLAYER, team: 'team2', defId: DUMMY_UNIT.id });
     t.sim.stats.addModifier(creep, { stat: 'maxHp', op: 'flat', value: 100_000, source: 'test' }); // outlives the pulses
@@ -296,17 +350,20 @@ describe('Innae R Blood Hunt', () => {
     run(t, 1); // tick T: R resolves
     run(t, 1); // T + 1: flags fold
     cast(t, 'Q', t.pos(innae).x, t.pos(innae).y, ENEMY_PLAYER); // Arc Bolt straight at her
-    const during = run(t, 78); // through T + 79
+    const window = R_DURATION_TICKS - 2; // through T + duration - 1: still untargetable
+    const during = run(t, window);
     const onHer = dealt(during).filter((x) => x.e.target === innae);
     expect(onHer.filter((x) => x.e.origin === ATTACK_ORIGIN)).toHaveLength(0);
     expect(onHer.filter((x) => x.e.origin === 'ability:ability.arc-bolt')).toHaveLength(0);
-    expect(onHer.filter((x) => x.e.origin === 'status:status.cinder-burn').length).toBeGreaterThanOrEqual(3);
+    const burnTicks = Math.floor((window - 1) / BURN_TICKS);
+    expect(burnTicks).toBeGreaterThanOrEqual(1);
+    expect(onHer.filter((x) => x.e.origin === 'status:status.cinder-burn').length).toBeGreaterThanOrEqual(burnTicks);
     expect(t.sim.world.getOrThrow(creep, AttackState).target).not.toBe(innae);
   });
 
   it('she phases through units while it lasts and stands on a free spot when it ends', () => {
     const { t, innae } = rig();
-    levelTo(t, 5);
+    levelTo(t, R_UNLOCK);
     const blocker = post(t, 2, 0);
     t.step();
     cast(t, 'R', 0, 0);
@@ -314,7 +371,7 @@ describe('Innae R Blood Hunt', () => {
     t.intent(P, { type: 'moveTo', x: 4, y: 0 });
     const touch = INNAE_UNIT.radius + POST.radius;
     let closest = Infinity;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 12; i++) {
       run(t, 1);
       const a = t.pos(innae);
       const b = t.sim.world.getOrThrow(blocker, Position);
@@ -326,7 +383,8 @@ describe('Innae R Blood Hunt', () => {
     const me = t.sim.world.getOrThrow(innae, Position);
     me.x = b.x;
     me.y = b.y + 0.1;
-    run(t, 60);
+    expect(t.sim.world.getOrThrow(innae, CcFlags).phasing).toBe(true); // still active (the walk above is shorter than R)
+    run(t, R_DURATION_TICKS);
     expect(t.sim.world.getOrThrow(innae, CcFlags).phasing).toBe(false);
     const a = t.pos(innae);
     const r = t.sim.world.getOrThrow(blocker, Collider).radius + INNAE_UNIT.radius;
@@ -335,17 +393,18 @@ describe('Innae R Blood Hunt', () => {
 });
 
 describe('Innae P Ravenous (passive)', () => {
-  it('is held from spawn (trace passive:unit.innae) and gives 10% ability vamp at full HP', () => {
+  it('is held from spawn (trace passive:unit.innae) and gives its base ability vamp at full HP', () => {
     const t = createTestWorld({ units: [INNAE_UNIT, POST], map: OPEN_ARENA_MAP });
     const innae = t.spawn({ x: 0, y: 0 }, { owner: P, defId: INNAE_UNIT.id });
     const evs = run(t, 1);
     const applied = evs.find((x) => x.e.type === 'statusApplied' && x.e.statusId === 'innae.ravenous');
     expect(applied && applied.e.type === 'statusApplied' ? applied.e.trace : '').toBe('passive:unit.innae');
     expect(holds(t, innae, 'innae.ravenous')).toBe(true);
-    expect(t.sim.stats.get(innae, 'abilityVamp')).toBeCloseTo(0.1, 6);
+    expect(t.sim.stats.get(innae, 'abilityVamp')).toBeCloseTo(ravenousVamp(0), 6);
+    expect(ravenousVamp(0)).toBeGreaterThan(0);
   });
 
-  it('at 25% HP, ability damage heals 32.5% of it', () => {
+  it('at 25% HP, ability damage heals by the missing-HP-scaled ability vamp', () => {
     const { t, innae } = rig();
     t.sim.stats.addModifier(innae, { stat: 'hpRegen', op: 'flat', value: -INNAE_UNIT.stats.base.hpRegen!, source: 'test' }); // HP stays put
     t.step();
@@ -353,28 +412,29 @@ describe('Innae P Ravenous (passive)', () => {
     const max = t.sim.stats.get(innae, 'maxHp');
     t.sim.world.getOrThrow(innae, Health).hp = 0.25 * max;
     run(t, 2); // status phase re-evaluates, stats phase recomputes
-    expect(t.sim.stats.get(innae, 'abilityVamp')).toBeCloseTo(0.325, 6);
-    cast(t, 'W', 4, 0);
+    expect(t.sim.stats.get(innae, 'abilityVamp')).toBeCloseTo(ravenousVamp(0.75), 6);
+    expect(ravenousVamp(0.75)).toBeGreaterThan(ravenousVamp(0));
+    cast(t, 'W', W_RANGE, 0);
     const evs = run(t, 1);
     const hit = byOrigin(evs, W_ORIGIN).find((x) => x.e.target === target)!;
     const heal = evs.find((x) => x.e.type === 'healed' && x.e.target === innae);
     expect(heal && heal.e.type === 'healed' ? heal.e.trace : '').toBe(`${W_ORIGIN} > vamp:abilityVamp`);
-    expect(heal && heal.e.type === 'healed' ? heal.e.amount : 0).toBeCloseTo(0.325 * hit.e.amount, 4);
+    expect(heal && heal.e.type === 'healed' ? heal.e.amount : 0).toBeCloseTo(ravenousVamp(0.75) * hit.e.amount, 4);
   });
 
   it('R pulses are ability damage: Ravenous heals from them', () => {
     const { t, innae } = rig();
-    levelTo(t, 5);
-    const target = post(t, 2, 0);
+    levelTo(t, R_UNLOCK);
+    const target = post(t, R_RADIUS * 0.65, 0);
     t.sim.world.getOrThrow(innae, Health).hp = 0.5 * t.sim.stats.get(innae, 'maxHp');
     run(t, 2);
     cast(t, 'R', 0, 0);
-    const evs = run(t, 12); // through the first pulse
+    const evs = run(t, R_PULSE_TICKS + 2); // through the first pulse
     const pulse = dealt(evs).find((x) => x.e.trace === R_TRACE && x.e.target === target)!;
     const heal = evs.find((x) => x.tick === pulse.tick && x.e.type === 'healed' && x.e.target === innae);
     expect(heal && heal.e.type === 'healed' ? heal.e.trace : '').toBe(`${R_TRACE} > vamp:abilityVamp`);
-    // About half her HP is missing (regen added a little): ability vamp ≈ 0.10 + 0.30 × 0.5 = 25%.
-    expect(heal && heal.e.type === 'healed' ? heal.e.amount : 0).toBeCloseTo(0.25 * pulse.e.amount, 0);
+    // About half her HP is missing (regen added a little): ability vamp ≈ Ravenous at 50% missing.
+    expect(heal && heal.e.type === 'healed' ? heal.e.amount : 0).toBeCloseTo(ravenousVamp(0.5) * pulse.e.amount, 0);
   });
 
   it('survives death and revive', () => {
@@ -391,7 +451,7 @@ describe('Innae P Ravenous (passive)', () => {
     expect(t.sim.world.has(innae, Dead)).toBe(false);
     expect(holds(t, innae, 'innae.ravenous')).toBe(true);
     expect(t.sim.world.getOrThrow(innae, Statuses).list.filter((s) => s.statusId === 'innae.ravenous')).toHaveLength(1);
-    expect(t.sim.stats.get(innae, 'abilityVamp')).toBeCloseTo(0.1, 6);
+    expect(t.sim.stats.get(innae, 'abilityVamp')).toBeCloseTo(ravenousVamp(0), 6);
   });
 });
 
@@ -402,5 +462,15 @@ describe('Innae kit is data on generic systems', () => {
     t.intent(P, { type: 'cast', slot: 'P', x: 0, y: 0 });
     expect(rejections(run(t, 1))).toEqual(['noAbility']);
     expect(INNAE_UNIT.abilities).toEqual({ Q: INNAE_EVISCERATION.id, W: INNAE_VIVISECTION.id, E: INNAE_FLAY.id, R: INNAE_BLOOD_HUNT.id });
+  });
+
+  it('reaches that must agree do (final review Minor 2): Q aim = dash clamp; W aim = damage cone = refund cone', () => {
+    expect(qDash.range).toEqual(INNAE_EVISCERATION.range);
+    const cones = INNAE_VIVISECTION.effects.flatMap((e) => (e.type === 'select' && e.selector.kind === 'cone' ? [e.selector] : []));
+    expect(cones).toHaveLength(2);
+    for (const c of cones) {
+      expect(c.range).toEqual(INNAE_VIVISECTION.range);
+      expect(c.angleDeg).toBe(cones[0]!.angleDeg);
+    }
   });
 });

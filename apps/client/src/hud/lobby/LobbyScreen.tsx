@@ -24,12 +24,12 @@ export function LobbyScreen({ view, pick, hero, start }: LobbyScreenProps) {
   return (
     <div
       data-testid="lobby"
-      style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '16px', padding: `${safe.top(12)} ${safe.right(12)} ${safe.bottom(12)} ${safe.left(12)}`, background: 'rgba(10,12,20,0.88)', color: HUD_TEXT, font: HUD_FONT, zIndex: 50 }}
+      style={{ position: 'fixed', inset: 0, boxSizing: 'border-box', overflowY: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'safe center', gap: '8px', padding: `${safe.top(8)} ${safe.right(12)} ${safe.bottom(8)} ${safe.left(12)}`, background: 'rgba(10,12,20,0.88)', color: HUD_TEXT, font: HUD_FONT, zIndex: 50 }}
     >
       <strong style={{ fontSize: '22px' }}>Pick a team slot and a hero</strong>
-      <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
+      <div style={{ display: 'flex', gap: '12px', width: '100%', maxWidth: '760px' }}>
         {view.teams.map((t, i) => (
-          <div key={t.team} data-testid={`lobby-team-${t.team}`} style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px', minWidth: '140px', background: HUD_PANEL_BG, border: HUD_BORDER, borderRadius: '10px' }}>
+          <div key={t.team} data-testid={`lobby-team-${t.team}`} style={{ flex: '1 1 0', minWidth: 0, boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px', background: HUD_PANEL_BG, border: HUD_BORDER, borderRadius: '10px' }}>
             <span style={{ color: HUD_ACCENT }}>{TEAM_LABEL(i)}</span>
             {t.slots.map((s) => (
               <button
@@ -51,7 +51,9 @@ export function LobbyScreen({ view, pick, hero, start }: LobbyScreenProps) {
             ))}
           </div>
         ))}
-        <div data-testid="lobby-heroes" style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px', minWidth: '140px', background: HUD_PANEL_BG, border: HUD_BORDER, borderRadius: '10px' }}>
+      </div>
+      <div style={{ display: 'flex', gap: '12px', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap' }}>
+        <div data-testid="lobby-heroes" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: '8px', padding: '10px', boxSizing: 'border-box', background: HUD_PANEL_BG, border: HUD_BORDER, borderRadius: '10px' }}>
           <span style={{ color: HUD_ACCENT }}>Hero</span>
           {view.heroes.map((h) => (
             <button
@@ -61,6 +63,8 @@ export function LobbyScreen({ view, pick, hero, start }: LobbyScreenProps) {
               onClick={() => hero(h.id)}
               style={{
                 minHeight: `${HUD_TOUCH_PX}px`,
+                minWidth: `${HUD_TOUCH_PX}px`,
+                padding: '0 14px',
                 background: h.mine ? 'rgba(242,181,66,0.25)' : 'transparent',
                 color: HUD_TEXT,
                 border: h.mine ? `2px solid ${HUD_ACCENT}` : HUD_BORDER,
@@ -72,7 +76,6 @@ export function LobbyScreen({ view, pick, hero, start }: LobbyScreenProps) {
             </button>
           ))}
         </div>
-      </div>
       {view.isHost ? (
         <button
           data-testid="lobby-start"
@@ -85,6 +88,7 @@ export function LobbyScreen({ view, pick, hero, start }: LobbyScreenProps) {
       ) : (
         <span style={{ color: HUD_MUTED }}>Waiting for the host to start…</span>
       )}
+      </div>
     </div>
   );
 }
