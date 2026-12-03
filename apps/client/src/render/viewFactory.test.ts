@@ -19,6 +19,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { visualDef, type SkinnedVisual } from '@arena/shared';
 import { AnimationController, buildTemplate, type AnimInput, type MixerLike, type UnitModelTemplate } from '@arena/visuals';
 import { UNTARGETABLE_OPACITY } from './bodyViews';
+import { WARM_TIMEOUT_MS } from './SkinnedBodies';
 import { createUnitViews, type UnitViewsOptions } from './viewFactory';
 
 const INNAE = visualDef('c1_innae') as SkinnedVisual;
@@ -275,5 +276,116 @@ describe('viewFactory (unit views: one ring batch, a placeholder or a skinned bo
     expect(v.kindOf('h')).toBe('skinned');
     expect(mixers).toHaveLength(2);
     v.dispose();
+  });
+
+  describe('first-load hitch (warm-up and preload)', () => {
+    it('a skinned body attaches only after its template is warmed (GPU program + texture), warmed once per visual', async () => {
+      const scene = new Scene();
+      const t = template();
+      const warmed = deferred<void>();
+      const warm = vi.fn(() => warmed.promise);
+      const v = views(scene, { load: () => Promise.resolve(t), warm });
+      v.add('a', 'c1_innae', 'own');
+      v.add('b', 'c1_innae', 'ally');
+      await flush();
+      expect(warm).toHaveBeenCalledTimes(1);
+      expect(warm).toHaveBeenCalledWith(t);
+      expect(v.kindOf('a')).toBe('placeholder'); // still warming: no first-draw compile in a game frame
+      expect(skinnedRoots(scene)).toHaveLength(0);
+      warmed.resolve();
+      await flush();
+      expect(v.kindOf('a')).toBe('skinned');
+      expect(v.kindOf('b')).toBe('skinned');
+      expect(warm).toHaveBeenCalledTimes(1);
+      v.dispose();
+    });
+
+    it('a hanging warm-up (never resolves: context lost, rAF throttled) attaches after WARM_TIMEOUT_MS and warns once', async () => {
+      vi.useFakeTimers();
+      try {
+        const scene = new Scene();
+        const warn = vi.fn();
+        const warm = vi.fn(() => new Promise<void>(() => {})); // never settles
+        const v = views(scene, { load: () => Promise.resolve(template()), warm, warn });
+        v.add('a', 'c1_innae', 'own');
+        await vi.advanceTimersByTimeAsync(WARM_TIMEOUT_MS - 1);
+        expect(v.kindOf('a')).toBe('placeholder');
+        expect(warn).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(v.kindOf('a')).toBe('skinned');
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0]![0])).toMatch(/c1_innae.*warm-up/);
+        // Later units of that visual attach at once; still one warm-up and one warning.
+        v.add('b', 'c1_innae', 'ally');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(v.kindOf('b')).toBe('skinned');
+        expect(warm).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledTimes(1);
+        v.dispose();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a warm-up that finishes in time leaves no timer behind and never warns', async () => {
+      vi.useFakeTimers();
+      try {
+        const warn = vi.fn();
+        const v = views(new Scene(), { load: () => Promise.resolve(template()), warm: () => Promise.resolve(), warn });
+        v.add('a', 'c1_innae', 'own');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(v.kindOf('a')).toBe('skinned');
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(WARM_TIMEOUT_MS * 2);
+        expect(warn).not.toHaveBeenCalled();
+        v.dispose();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a failing warm-up still attaches the model (the warm-up is only an optimisation)', async () => {
+      const scene = new Scene();
+      const warn = vi.fn();
+      const v = views(scene, { load: () => Promise.resolve(template()), warm: () => Promise.reject(new Error('no compileAsync')), warn });
+      v.add('a', 'c1_innae', 'own');
+      await flush();
+      expect(v.kindOf('a')).toBe('skinned');
+      expect(warn).not.toHaveBeenCalled();
+      v.dispose();
+    });
+
+    it('preload loads and warms a visual before any unit wears it; a later unit reuses it (one load, one warm)', async () => {
+      const scene = new Scene();
+      const load = vi.fn(() => Promise.resolve(template()));
+      const warm = vi.fn(() => Promise.resolve());
+      const v = views(scene, { load, warm });
+      v.preload(['c1_innae', 'placeholder.unit', 'no.such.visual']); // only skinned visuals load
+      await flush();
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(warm).toHaveBeenCalledTimes(1);
+      v.add('h', 'c1_innae', 'own');
+      await flush();
+      expect(v.kindOf('h')).toBe('skinned');
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(warm).toHaveBeenCalledTimes(1);
+      v.dispose();
+    });
+
+    it('a failing preload warns once, and later units of that visual stay placeholders without another load', async () => {
+      const scene = new Scene();
+      const warn = vi.fn();
+      const load = vi.fn(() => Promise.reject(new Error('404')));
+      const v = views(scene, { load, warn });
+      v.preload(['c1_innae']);
+      await flush();
+      expect(warn).toHaveBeenCalledTimes(1);
+      v.add('h', 'c1_innae', 'own');
+      await flush();
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(v.kindOf('h')).toBe('placeholder');
+      expect(warn).toHaveBeenCalledTimes(1);
+      v.dispose();
+    });
   });
 });

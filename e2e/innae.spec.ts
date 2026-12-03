@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { INNAE_BLOOD_HUNT, INNAE_BLOOD_HUNT_STATUS, INNAE_EVISCERATION } from '../packages/shared/src/data/heroes/innae';
 import { evaluateScalar } from '../packages/shared/src/data/scalar';
-import { abilitySlots, debugSend, dist, drawCalls, entityCount, heroStats, joinAndWait, matchInfo, ownFlags, ownPosition, predictedPosition, screenPos, units, type UnitInfo, type Vec2 } from './helpers';
+import { abilitySlots, debugSend, dist, drawCalls, entityCount, heroStats, joinAndWait, matchInfo, ownFlags, ownPosition, predictedPosition, screenPos, units, waitSkinned, type UnitInfo, type Vec2 } from './helpers';
 
 /** M7 acceptance 8: Innae (the first real hero) through the browser. Durations and ranges come from her data defs. */
 const POST = 'unit.training-post';
@@ -62,6 +62,7 @@ test.describe('Innae (desktop)', () => {
     await page.getByTestId('lobby-start').click();
     await expect.poll(async () => (await matchInfo(page))?.phase, { timeout: 8_000 }).toBe('prep');
     await expect.poll(async () => (await units(page)).filter((u) => u.defId === INNAE).length, { timeout: 5_000 }).toBe(1);
+    await waitSkinned(page, INNAE);
 
     const [near, far] = await spawnPosts(page);
     const hero = (await ownPosition(page))!;
@@ -89,6 +90,7 @@ test.describe('Innae (desktop)', () => {
   test('QWER start their cooldowns, W/E/R never move the hero, P does nothing; R makes her untargetable for its duration', async ({ page }) => {
     test.setTimeout(60_000);
     await joinAndWait(page, '?hero=unit.innae');
+    await waitSkinned(page, INNAE); // never sample during the one-off model load
     await expect.poll(async () => (await abilitySlots(page)).map((s) => s.id).every((id) => id !== null), { timeout: 10_000 }).toBe(true);
     await levelTo(page, R_UNLOCK);
     await expect.poll(async () => (await slotOf(page, 'R')).locked, { timeout: 5_000 }).toBe(false);
@@ -122,6 +124,7 @@ test.describe('Innae (desktop)', () => {
   test('a Q dash is predicted smoothly: no backward jump, no big per-frame step, converges to the server', async ({ page }) => {
     test.setTimeout(45_000);
     const start = await joinAndWait(page, '?hero=unit.innae');
+    await waitSkinned(page, INNAE); // never sample during the one-off model load
     await expect.poll(async () => (await slotOf(page, 'Q')).id, { timeout: 10_000 }).not.toBeNull();
     await page.evaluate(() => {
       const w = window as unknown as { __dashSamples?: { t: number; x: number; y: number }[]; __debug?: { predictedPosition(): { x: number; y: number } | null } };
@@ -181,6 +184,7 @@ test.describe('Innae (mobile)', () => {
   test('four ability buttons: >= 44 px, no overlaps; R is locked "Lv N" until the level-ups, a tap on it casts nothing', async ({ page }) => {
     test.setTimeout(45_000);
     await joinAndWait(page, '?hero=unit.innae');
+    await waitSkinned(page, INNAE); // never sample during the one-off model load
     await expect.poll(async () => (await abilitySlots(page)).map((s) => s.id).every((id) => id !== null), { timeout: 10_000 }).toBe(true);
     const boxes: { slot: string; x: number; y: number; width: number; height: number }[] = [];
     for (const slot of ['Q', 'W', 'E', 'R']) {
@@ -213,6 +217,7 @@ test.describe('Innae (mobile)', () => {
   test('tap E casts at once; tap Q with no enemy dashes forward; drag Q aims the distance in several directions', async ({ page }) => {
     test.setTimeout(60_000);
     const start = await joinAndWait(page, '?hero=unit.innae');
+    await waitSkinned(page, INNAE); // never sample during the one-off model load
     await expect.poll(async () => (await slotOf(page, 'E')).id, { timeout: 10_000 }).not.toBeNull();
     await touch(page, await centre(page, 'E'), null);
     await expect.poll(async () => (await slotOf(page, 'E')).cooldownFrac, { timeout: 3_000 }).toBeGreaterThan(0);
@@ -272,6 +277,7 @@ test.describe('Innae in a crowd', () => {
   test('R in a 100-chaser crowd keeps draw calls in budget', async ({ page }, info) => {
     test.setTimeout(60_000);
     await joinAndWait(page, '?hero=unit.innae&chasers=100');
+    await waitSkinned(page, INNAE); // never sample during the one-off model load
     await levelTo(page, R_UNLOCK);
     const crowdUp = await expect
       .poll(() => entityCount(page), { timeout: 10_000 })

@@ -4,7 +4,7 @@ import type { AnimInput, UnitModelTemplate } from '@arena/visuals';
 import type { BodyViews } from './bodyViews';
 import { PlaceholderBodies } from './PlaceholderBodies';
 import { RingBatch, type UnitStyle } from './RingBatch';
-import { SkinnedBodies, type SkinnedBodiesOptions } from './SkinnedBodies';
+import { SkinnedBodies, WARM_TIMEOUT_MS, type SkinnedBodiesOptions } from './SkinnedBodies';
 
 export type BodyKind = 'placeholder' | 'skinned';
 
@@ -18,6 +18,8 @@ export interface UnitAnimDebug {
 export interface UnitViewsOptions {
   /** Loads a skinned visual's template (`loadUnitModel` with the served URL). */
   load(def: SkinnedVisual): Promise<UnitModelTemplate>;
+  /** Warms a loaded template's GPU program and texture before its first unit attaches (see `SkinnedBodiesOptions.warm`). */
+  warm?: SkinnedBodiesOptions['warm'];
   controller?: SkinnedBodiesOptions['controller'];
   /** Where a failed model load is reported (once per visual id); default `console.warn`. */
   warn?(message: string, error: unknown): void;
@@ -31,7 +33,8 @@ export function bodyKindOf(visualId: string | undefined): BodyKind {
 /**
  * Every unit's view (client.md "Unit views"): a ground ring in the shared `RingBatch`, plus a body chosen by
  * its visual's kind (`bodyKindOf`). A skinned unit shows the placeholder figurine until its model has
- * loaded, then the skinned body alone; a failed load keeps the placeholder (logged once per visual id, not
+ * loaded and been warmed (GPU program + texture, `warm`), then the skinned body alone; `preload` does both
+ * before any unit exists; a failed load keeps the placeholder (logged once per visual id, not
  * retried this session). Draw calls: 1 ring batch + 3 placeholder parts for any number of units, + 1 per
  * visible skinned unit. Calls are forwarded to every body kind; each ignores the ids it does not hold.
  */
@@ -48,14 +51,32 @@ export class UnitViews implements BodyViews {
     this.placeholders = new PlaceholderBodies(scene, capacity);
     this.skinned = new SkinnedBodies(scene, {
       load: opts.load,
+      ...(opts.warm ? { warm: opts.warm } : {}),
       ...(opts.controller ? { controller: opts.controller } : {}),
       onAttach: (id) => this.placeholders.remove(id),
-      onFail: (_id, def, error) => {
-        if (this.failed.has(def.id)) return;
-        this.failed.add(def.id);
-        this.warn(`model '${def.id}' failed to load; its units keep the placeholder body`, error);
-      },
+      onFail: (_id, def, error) => this.loadFailed(def, error),
+      // Once per visual: prepare() warms each visual once, so the timeout fires at most once.
+      onWarmTimeout: (def) => this.warn(`model '${def.id}' GPU warm-up timed out after ${WARM_TIMEOUT_MS} ms; its units attach without it`, null),
     });
+  }
+
+  /**
+   * Loads and warms the skinned visuals among `visualIds` before any unit wears them (at startup, while the
+   * client connects), so a model's first-load hitch is not in the middle of play. Other ids are ignored.
+   */
+  preload(visualIds: Iterable<string>): void {
+    for (const id of visualIds) {
+      const def = visualDef(id);
+      if (def?.kind !== 'skinned' || this.failed.has(def.id)) continue;
+      this.skinned.prepare(def).catch((error: unknown) => this.loadFailed(def, error));
+    }
+  }
+
+  /** A visual's model failed: warned once, never retried this session (its units keep the placeholder). */
+  private loadFailed(def: SkinnedVisual, error: unknown): void {
+    if (this.failed.has(def.id)) return;
+    this.failed.add(def.id);
+    this.warn(`model '${def.id}' failed to load; its units keep the placeholder body`, error);
   }
 
   add(id: string, visualId: string | undefined, style: UnitStyle): void {

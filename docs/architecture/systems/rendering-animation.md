@@ -159,7 +159,7 @@ At runtime — *as built (M8)*, `packages/visuals` (`@arena/visuals`, client-onl
 - **Hurt:** the hp dropped since the unit's previous frame.
 - **Facing:** the body root takes `facingToRotationY(facing)` (the own hero: predicted facing; others: synced `facing`), and the model's inner group adds `yawOffset`, so a model facing +Z in its own space looks along the sim facing.
 - **Opacity:** untargetable units use `applyFade` on the unit's own material (0.5).
-- **Lifecycle:** placeholder until the template loads; a removed unit never attaches; a failed load keeps the placeholder (warned once per visual id); `remove` disposes the controller and the unit's material and bone texture; WebGL context loss disposes every skinned model, and restore re-instantiates them from the cached templates.
+- **Lifecycle:** the roster's skinned visuals are preloaded and GPU-warmed at startup (`UnitViews.preload`, `createModelWarmer`: texture upload, `compileAsync`, then one real few-pixel draw per program, materials kept so the programs stay cached); placeholder until the template is loaded and warmed; a removed unit never attaches; a failed load keeps the placeholder (warned once per visual id); `remove` disposes the controller and the unit's material and bone texture; WebGL context loss disposes every skinned model, and restore re-instantiates them from the cached templates.
 
 ## Other view systems
 - **TelegraphSystem:** ground decals from `castStarted.telegraph` that fill over `castEndsAt` (enemy red, ally team colour).

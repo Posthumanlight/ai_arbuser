@@ -5,6 +5,7 @@ import {
   ARENA_MAP,
   DEBUG_MSG,
   GAME_MSG,
+  HERO_DEFS,
   LOBBY_MSG,
   MATCH_MAP,
   NavGrid,
@@ -57,6 +58,7 @@ import { AnimInputs, animTicks, type AnimTicks } from './render/animInputs';
 import { UNTARGETABLE_OPACITY } from './render/bodyViews';
 import type { UnitStyle } from './render/RingBatch';
 import { createUnitViews, type UnitAnimDebug } from './render/viewFactory';
+import { createModelWarmer } from './render/warmUnitModel';
 
 const INTERP_DELAY_MS = 100;
 const MAX_DPR = 2;
@@ -130,7 +132,12 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
 
   const mirror = new StateMirror();
   // Unit views: rings + a placeholder or skinned body per visual; skinned models load lazily from the served path.
-  const units = createUnitViews(scene, UNIT_CAPACITY, { load: (def) => loadUnitModel(def, `${import.meta.env.BASE_URL}${def.model}`) });
+  const units = createUnitViews(scene, UNIT_CAPACITY, {
+    load: (def) => loadUnitModel(def, `${import.meta.env.BASE_URL}${def.model}`),
+    warm: createModelWarmer(renderer, rig.camera, scene),
+  });
+  // The roster's skinned models load and warm up while the client connects, not in the middle of play.
+  units.preload(HERO_DEFS.map((h) => h.visual));
   const anims = new AnimInputs();
   const ticks: AnimTicks = { own: 0, remote: 0 };
   // WebGL context loss (mobile tab switches): skinned bodies are freed and rebuilt from the cached templates.

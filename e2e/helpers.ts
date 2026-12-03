@@ -47,7 +47,34 @@ type DebugApi = {
   abilitySlots(): AbilitySlotInfo[];
   ownFlags(): { targetable: boolean; phasing: boolean } | null;
   send(type: string, message: unknown): void;
+  unitAnim(id: string): UnitAnim | null;
 };
+
+/** A unit's body as `__debug.unitAnim` reports it (M8): placeholder or skinned, with the skinned clip role and action. */
+export interface UnitAnim {
+  kind: 'placeholder' | 'skinned';
+  role?: string | null;
+  action?: string | null;
+}
+
+export const unitAnim = (page: Page, id: string): Promise<UnitAnim | null> =>
+  page.evaluate((unitId) => (window as unknown as { __debug?: DebugApi }).__debug?.unitAnim(unitId) ?? null, id);
+
+/**
+ * Waits until the unit of `defId` renders its skinned body (model loaded and GPU-warmed). Specs that sample
+ * smoothness, frame rate or draw calls call it first, so they never measure the one-off first model load.
+ */
+export async function waitSkinned(page: Page, defId: string): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const u = (await units(page)).find((x) => x.defId === defId);
+        return u ? (await unitAnim(page, u.id))?.kind : undefined;
+      },
+      { timeout: 15_000, message: `${defId} renders its skinned model` },
+    )
+    .toBe('skinned');
+}
 
 export const ownPosition = (page: Page): Promise<Vec2 | null> =>
   page.evaluate(() => (window as unknown as { __debug?: DebugApi }).__debug?.ownPosition() ?? null);

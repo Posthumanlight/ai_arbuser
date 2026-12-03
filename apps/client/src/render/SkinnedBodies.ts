@@ -5,6 +5,13 @@ import type { BodyViews } from './bodyViews';
 import { facingToRotationY } from './coords';
 import type { UnitStyle } from './RingBatch';
 
+/**
+ * How long a unit waits for its template's GPU warm-up before attaching anyway (the warm-up keeps running in the
+ * background). A warm-up awaits `compileAsync` and animation frames, which can stall indefinitely (context lost
+ * mid-way, a throttled or stopped rAF loop); without this bound such a visual would stay a placeholder forever.
+ */
+export const WARM_TIMEOUT_MS = 4000;
+
 /** What a skinned body drives per frame (an `AnimationController`, or a fake in tests). */
 export interface SkinnedController {
   readonly debug: { readonly role: ClipRole | null; readonly action: ActionKey | null };
@@ -15,6 +22,13 @@ export interface SkinnedController {
 export interface SkinnedBodiesOptions {
   /** Loads (once per visual id, cached) the visual's model template. */
   load(def: SkinnedVisual): Promise<UnitModelTemplate>;
+  /**
+   * Prepares a loaded template's GPU resources (shader program, texture) before its first unit attaches, so the
+   * first draw does not compile in a game frame. Runs once per visual; a rejection is ignored (attach anyway).
+   */
+  warm?(template: UnitModelTemplate): Promise<void>;
+  /** The warm-up of `def` took longer than `WARM_TIMEOUT_MS`: its units attach without waiting for it. */
+  onWarmTimeout?(def: SkinnedVisual): void;
   /** Builds a unit's animation controller; default `new AnimationController(model, def)`. */
   controller?(model: AnimatedModel, def: SkinnedVisual): SkinnedController;
   /** The unit's model is in the scene (the caller drops its placeholder). */
@@ -46,6 +60,8 @@ interface Entry {
  */
 export class SkinnedBodies implements BodyViews {
   private readonly entries = new Map<string, Entry>();
+  /** Loaded and warmed templates per visual id (a failed one is forgotten). */
+  private readonly prepared = new Map<string, Promise<UnitModelTemplate>>();
   private suspended = false;
 
   constructor(
@@ -94,7 +110,7 @@ export class SkinnedBodies implements BodyViews {
     this.remove(id);
     const entry: Entry = { def, template: null, model: null, ctl: null, x: 0, y: 0, facing: 0, visible: false, opacity: 1, anim: null };
     this.entries.set(id, entry);
-    this.opts.load(def).then(
+    this.prepare(def).then(
       (template) => {
         if (this.entries.get(id) !== entry) return; // removed (or re-added) while loading
         entry.template = template;
@@ -107,6 +123,46 @@ export class SkinnedBodies implements BodyViews {
         this.opts.onFail?.(id, def, error);
       },
     );
+  }
+
+  /**
+   * Loads and warms a skinned visual's template once (shared by every unit wearing it and by `preload` before
+   * any unit does). A failed load is forgotten, so the caller decides whether to retry.
+   */
+  prepare(def: SkinnedVisual): Promise<UnitModelTemplate> {
+    let p = this.prepared.get(def.id);
+    if (!p) {
+      const warm = this.opts.warm;
+      p = this.opts.load(def).then((t) => (warm ? this.warmed(def, t, warm) : t));
+      this.prepared.set(def.id, p);
+      const pending = p;
+      p.catch(() => {
+        if (this.prepared.get(def.id) === pending) this.prepared.delete(def.id);
+      });
+    }
+    return p;
+  }
+
+  /**
+   * Resolves with the template once its warm-up settles (a rejection counts: the warm-up is only an
+   * optimisation) or after `WARM_TIMEOUT_MS`, whichever comes first; a timed-out warm-up continues on its own.
+   */
+  private warmed(def: SkinnedVisual, template: UnitModelTemplate, warm: (t: UnitModelTemplate) => Promise<void>): Promise<UnitModelTemplate> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(template);
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        this.opts.onWarmTimeout?.(def);
+        done();
+      }, WARM_TIMEOUT_MS);
+      warm(template).then(done, done);
+    });
   }
 
   remove(id: string): void {
