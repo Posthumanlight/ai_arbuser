@@ -22,7 +22,7 @@ flowchart LR
 | Package | Contains | May import | Must never import |
 |---|---|---|---|
 | `packages/shared` | ECS, simulation systems, game data, data registry, intent/event types, sync specs, shared validators | Small pure libraries (Valibot) | `three`, `colyseus`, `@colyseus/*`, DOM, Node APIs |
-| `packages/visuals` | Skinned GLB loader, clip packs + `AnimationController`, crowd animator (baked animation textures), VFX primitives | `three`, `shared` (types and visual ids only) | `colyseus`, sim systems |
+| `packages/visuals` (`@arena/visuals`) | *Built (M8):* skinned GLB loader (`loadUnitModel`/`instantiate`), `AnimationController` + pure `decide()`, upper-body clips, the hashed-alpha fade. *Planned:* clip packs, crowd animator (baked animation textures), VFX primitives | `three` (incl. `three/examples/jsm`), `@arena/shared`'s public API (visual data and types) | `colyseus`, `@colyseus/*`, Node APIs, `apps/*`, `@arena/shared/*` deep paths (sim internals) |
 | `apps/server` | Colyseus rooms, matchmaking, sync adapter, composition root for the sim | `shared`, `colyseus` | `three`, `visuals`, `apps/client` |
 | `apps/client` | Renderer, input, HUD, net client, predictor, composition root for client services | `shared`, `visuals`, `three`, `@colyseus/sdk`, `preact` | `apps/server` |
 

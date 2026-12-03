@@ -18,7 +18,7 @@ License is currently GPL-3 (owner decision pending).
 
 ## Stack
 - **TypeScript** everywhere, `strict: true`, ESM, no `any` (use `unknown` + narrowing).
-- **npm workspaces** monorepo (`packages/*`, `apps/*`: `@arena/shared`, `@arena/server`, `@arena/client`), Node LTS (24).
+- **npm workspaces** monorepo (`packages/*`, `apps/*`: `@arena/shared`, `@arena/visuals`, `@arena/server`, `@arena/client`), Node LTS (24).
 - **TypeScript pinned to 6.0.x**: typescript-eslint (used for the package-boundary lint rules) supports TS < 6.1 only. Move to TS 7 when it does.
 - **Colyseus 0.18** (`@colyseus/core`, `@colyseus/schema` 5, client `@colyseus/sdk`). Schema classes are built at runtime with `schema()`, and clients decode via reflection. Movement input uses the Colyseus input channel (`MoveInput` + `sanitize`, server `InputAdapter` → intents). Never use Room `validate()` for messages: it disconnects the sender on an invalid payload.
 - **Client:** Three.js (WebGL2), Vite, HUD as a DOM overlay (Preact). No game engine on top of Three.
@@ -38,7 +38,8 @@ packages/shared/    Pure game code (NO three/colyseus/DOM/node imports — ESLin
   src/data/         Maps, units, abilities, items, statuses, economy — typed data, all balance numbers live here
   src/net/          Intent schema (Valibot), message names
   src/testing/      createTestWorld (same composition root as the server)
-packages/visuals/   *planned*: skinned GLB loader, clip packs + AnimationController, crowd animator, VFX (client-only)
+packages/visuals/   Client-only (@arena/visuals; three + @arena/shared only, ESLint-enforced): skinned GLB loader (loadUnitModel/instantiate),
+                    pure decide() + AnimationController, upper-body clips, the one hashed-alpha fade; *planned*: clip packs, crowd animator, VFX
 e2e/                Playwright smoke (desktop + mobile landscape)
 docs/design/        Game rules — the *what* (match flow, heroes, progression, enemies, PvP team fights, controls)
 docs/architecture/  Code design — the *how* (ECS, tick pipeline, netcode, client, data, testing, systems/)
@@ -55,9 +56,10 @@ docs/adr/           Decision records — the *why*
 | Command | What |
 |---|---|
 | `npm run dev` | Server (`tsx watch`, ws://localhost:2567) + client (Vite, http://localhost:5173, LAN-exposed) |
-| `npm test` | Vitest: shared + server + client unit/scenario tests |
+| `npm test` | Vitest: shared + server + client unit/scenario tests, plus the model pipeline (`tools/*`) |
 | `npm run typecheck` | `tsc --noEmit` in every workspace |
 | `npm run lint` | ESLint, including package-boundary rules |
+| `npm run assets` | Model pipeline (`tools/model-pipeline`): processes `assets/models/characters/*` into `apps/client/public/models/` (git-ignored) and validates them; runs before `dev`, `build` and `e2e` |
 | `npm run build` | Client production build |
 | `npm run bench` | Vitest benchmarks (movement phase: 5 heroes + 100 chasers, p95 ≤ 2 ms; flow-field rebuild) |
 | `npm run e2e` | Playwright (starts `npm run dev` itself; run `npx playwright install chromium` once) |

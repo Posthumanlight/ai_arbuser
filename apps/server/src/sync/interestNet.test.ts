@@ -61,6 +61,21 @@ describe('interest management by zone', () => {
     expect(ids(a.state).some((k) => get(a.state, k)?.matchState !== undefined)).toBe(true);
   });
 
+  it('actionView reaches a client only for units in its zones', async () => {
+    const { room, a, b } = await started();
+    const sim = simOf(room);
+    const c2 = MATCH_LAYOUT.centres[1]!;
+    const creep = sim.spawnUnit(CHASER_UNIT.id, { at: { x: c2.x, y: c2.y + 6 }, zone: 'arena2', team: 'enemies' });
+    await until(room, () => get(b.state, String(creep))?.actionView !== undefined);
+    await ticks(room, 3);
+    expect(get(b.state, String(creep))?.actionView).toBeDefined();
+    expect(get(a.state, String(creep))).toBeUndefined();
+    const aHero = ids(a.state).find((k) => get(a.state, k)?.owner?.player === a.sessionId)!;
+    expect(get(a.state, aHero)?.actionView).toBeDefined();
+    const bHero = ids(b.state).find((k) => get(b.state, k)?.owner?.player === b.sessionId)!;
+    expect(get(a.state, bHero)).toBeUndefined();
+  });
+
   it('a unit moved to another arena leaves the old views and enters the new ones within a tick or two', async () => {
     const { room, a, b } = await started();
     const sim = simOf(room);

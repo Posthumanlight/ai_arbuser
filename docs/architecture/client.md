@@ -16,7 +16,7 @@ flowchart TB
   NC --> BM[bindMirror]
   BM --> SM[StateMirror]
   NC --> EV[EventBus client]
-  SM --> VS[UnitInstances + view systems]
+  SM --> VS[UnitViews + view systems]
   PR --> VS
   EV --> VS
   VS --> AC[AnimationController]
@@ -35,11 +35,21 @@ flowchart TB
 | `AbilityBar` (`hud/abilities/`) | One `AbilityButton` per castable slot, laid out in an arc from the slot table; per frame each button shows its `slotView` (synced id, lock below `unlockLevel`, cooldown sweep, aim kind). Casts per targeting kind (`touchCastPoint`/`keyCastPoint`): `point` via `pointAim` (drag length → distance, clamped; tap → `aimAssistPoint`), `direction` along the drag (tap → `aimAssistDir`), `none` at the hero. Draws the `AimIndicator` (line, or range circle + landing marker). |
 | `MoveInputSender` | Builds one `MoveInput` per tick from stick and click state and sends it on the input channel. |
 | `Prediction` | Own-hero movement prediction with `SimReconciler` and the shared kernel ([networking](networking.md#prediction-and-reconciliation)). M7: follows the synced `dashView` with the shared `stepDash` (`predictDash.ts`). |
-| `UnitInstances` | Renders all units with 4 `InstancedMesh`es and a per-instance ring colour (own blue, ally grey, enemy red). Only mirror entities with a `position` are units (`isUnitEntity`); the match singleton (team progress) is not drawn. M7: a per-instance body tint from the synced `visual` id through the client visual table `unitLooks` (Innae's crimson is a row, not a hero check), and a per-instance `instanceOpacity` attribute on the body parts (hashed alpha, opaque pass): units with `ccFlags.targetable` false render at `UNTARGETABLE_OPACITY` (0.5). Still 4 draw calls. |
+| `UnitViews` (`render/viewFactory.ts`) | *As built (M8).* Every unit's view: a ground ring in the shared `RingBatch` (1 `InstancedMesh`, own blue / ally grey / enemy red) plus a body picked by its synced `visual` id's `VISUAL_DEFS` row (`bodyKindOf`, never a unit or hero id). Only mirror entities with a `unitKind` are units (`isUnitEntity`); the match singleton is not drawn. Both body kinds implement `BodyViews` (`add(id, visualId, style)`, `remove`, `setPose(id, x, y, facing)`, `hide`, `setOpacity`, `setAnim(id, AnimInput)`, `update(dt)`, `dispose`); the facade forwards every call to both and each ignores ids it does not hold. Details: [Unit views](#unit-views-as-built-m8). |
+| `AnimInputs` (`render/animInputs.ts`) | *As built (M8).* Builds each skinned unit's `AnimInput` from the mirror once per frame, with no per-frame allocation: `ActionView` (slot index → `CASTABLE_SLOTS`), `dashView` (duration from the pose when it first appears), `dead` (+ `deadSinceTick`), hp drop (`hurt`), `unitStats.moveSpeed`, and the speed (own hero: predicted pose delta per frame, lightly smoothed, teleports ignored; others: `InterpolationBuffer.velocity()`). `animTicks` gives the frame's animation clocks on the synced tick timeline ([rendering-animation](systems/rendering-animation.md#runtime-wiring-client)). |
 | `ResourceBars` | HP bars over every unit, plus a hero-resource bar only for heroes that declare one (ADR 0014): 4 `InstancedMesh`es (hp bg/fill, resource bg/fill), camera-facing, left-anchored fills tinted by own/ally/enemy colour. Fills come from mirrored `health`/`heroResource` over the synced `unitStats` maxima (`barFill`). Placeholder for the planned `HealthBarSystem`. |
-| View systems | One per concern (*planned*): `UnitViewSystem` (skinned heroes/bosses; replaces the grey-box `UnitInstances` path), `CrowdViewSystem` (instanced creeps on baked animation textures), `HealthBarSystem`, `TelegraphSystem`, `ProjectileViewSystem`, `AreaViewSystem`, `DamageNumberSystem`. They run every frame. |
+| View systems | One per concern (*planned*): `UnitViewSystem` (*partly built in M8 as `UnitViews`*), `CrowdViewSystem` (instanced creeps on baked animation textures), `HealthBarSystem`, `TelegraphSystem`, `ProjectileViewSystem`, `AreaViewSystem`, `DamageNumberSystem`. They run every frame. |
 | `AnimationController` | Maps entity state and events to clips on an `AnimationMixer`, fits clip timing to sim timing and crossfades ([rendering-animation](systems/rendering-animation.md)). |
 | HUD | Preact components plus a `@preact/signals` store, fed from the mirror at ≤10 Hz. Never reads the Three.js scene. M5: `hud/store.ts` (`hudSnapshot`, `createHudStore`), `mountHud` (shop button + gold, `ShopPanel`, `InventoryBar`, toast; B/Esc), `shopModel` (pure; prices from the shared `resolvePurchase`), `describe` (stat labels). M6: `hud/lobby/` (`lobbyModel`, `LobbyScreen`), `hud/match/` (`matchModel`: phase, round, countdown, own-team level, standings, placings; `MatchHud`). The client picks the map by mode (`MATCH_MAP`, or `ARENA_MAP` with `?sandbox=1`) for the scene, prediction and targeting. M7: the lobby hero picker (`lobbyView(...).heroes`, `lobby:hero`; names from the hero defs). The ability buttons and respawn banner are still plain DOM. |
+
+## Unit views (as built, M8)
+
+- `PlaceholderBodies`: the grey-box figurine (capsule, head, nose) in 3 `InstancedMesh`es over the shared `InstancedParts` slot pool, a per-instance body tint (`unitLooks`, Innae's placeholder crimson is a data row) and a per-instance `instanceOpacity` (the shared hashed-alpha fade).
+- `SkinnedBodies`: one `UnitModel` (`instantiate` of the template cached by `loadUnitModel`, served at `${BASE_URL}models/characters/<id>.glb`) and one `AnimationController` per unit. The unit shows its placeholder until the load resolves, then the placeholder is removed and the model attached with the last pose, opacity and animation state. Removed before the load: never attached. A failed load keeps the placeholder, warns once per visual id and is not retried this session. `remove` disposes the controller (`stopAllAction` + `uncacheRoot`), the cloned material and the bone texture.
+- Untargetable units (`ccFlags.targetable` false) render at `UNTARGETABLE_OPACITY` (0.5) on either body. A dead placeholder unit is hidden; a dead skinned unit keeps its body (the death clip holds its last frame) and loses its ring and bars.
+- Draw calls: 1 (rings) + 3 (placeholders) for any number of units, + 1 per visible skinned unit (one primitive each).
+- WebGL context loss: `contextLost()` disposes every skinned model and controller (templates stay cached), `contextRestored()` instantiates them again at their last pose; the controllers resume from state. The instanced batches are re-uploaded by three itself.
+- `__debug.unitAnim(id)` → `{ kind: 'placeholder' | 'skinned', role?, action? }` (dev builds).
 
 ## Interfaces at boundaries (LSP/DIP)
 
@@ -51,19 +61,21 @@ interface InputSource {            // MouseKeyboardInput (right-click); ReplayIn
 }
 // Joystick is the touch source: it reports the stick vector via onStick(cb: (x, y) => void). Aim preview comes with abilities.
 
-interface ViewFactory {            // planned (visuals); registry keyed by visualId
-  create(visualId: VisualId): UnitView;            // single skinned view or crowd instance slot, same interface
-}
-
-// Planned (visuals): today `UnitInstances` renders units as instanced meshes and has no per-unit view objects.
-interface UnitView {
-  readonly root: THREE.Object3D;
-  readonly model: UnitModel;       // skinned mesh + bone sockets, see rendering-animation.md
+// As built (M8, apps/client/src/render): one interface per body kind, chosen per unit by its visual's data row.
+interface BodyViews {              // PlaceholderBodies (instanced), SkinnedBodies (per-unit SkinnedMesh)
+  add(id: string, visualId: string | undefined, style: UnitStyle): void;
+  remove(id: string): void;
+  setPose(id: string, x: number, y: number, facing: number): void;   // sim coordinates
+  hide(id: string): void;
+  setOpacity(id: string, opacity: number): void;
+  setAnim(id: string, input: AnimInput): void;                      // ignored by bodies that don't animate
+  update(dt: number): void;
   dispose(): void;
 }
+createUnitViews(scene, capacity, { load }): UnitViews  // the view factory: rings + both body kinds behind one facade
 ```
 
-`ViewFactory` hides whether a unit is a single `SkinnedMesh` or an instance in a creep crowd (OCP: new unit = new visual def, no view code).
+The view factory hides whether a unit is a skinned model or an instanced placeholder (OCP: a new unit is a new visual def, no view code). *Planned:* a crowd body kind (creeps on baked animation textures) behind the same interface.
 
 ## Frame loop
 
@@ -72,6 +84,7 @@ requestAnimationFrame:
   now = clock.serverTimeEstimate()
   prediction.advance(now)                // fixed 20 Hz substeps, own hero (SimReconciler)
   viewSystems.forEach(s => s.update(now, frameDt))   // interpolate others, update mixers + crowd
+  // as built (M8): per unit setOpacity → setPose → setAnim(AnimInputs.build(...)) on UnitViews, then UnitViews.update(dt)
   renderer.render(scene, camera)
   every 100 ms: hudStore.refresh(mirror)
 ```
@@ -91,7 +104,7 @@ requestAnimationFrame:
 - **Instancing:** creeps of the same visual share one `InstancedMesh`, skinned in the vertex shader from a baked animation texture (per-instance clip/time attributes). Heroes and bosses are individual `SkinnedMesh`es with their own `AnimationMixer`.
 - Shared geometries and materials come from a `MaterialPalette`/`GeometryCache`. Pools are used for damage numbers, projectiles and VFX.
 - `dispose()` is called on every view removal. A dev-only leak check compares `renderer.info.memory` before and after a match.
-- **WebGL context loss:** listen for `webglcontextlost`/`restored` and rebuild GPU resources through the factories, which works because views are reproducible from the mirror.
+- **WebGL context loss:** listen for `webglcontextlost`/`restored` and rebuild GPU resources through the factories, which works because views are reproducible from the mirror. *As built (M8):* the skinned bodies are disposed on loss and re-instantiated from the cached templates on restore (`UnitViews.contextLost/contextRestored`); the instanced batches are re-uploaded by three.
 - **Backgrounding:** on `visibilitychange → hidden`, pause rendering (the socket may die; see reconnection).
 - **Audio:** unlock the `AudioContext` on the first pointer event.
 
@@ -100,7 +113,7 @@ requestAnimationFrame:
 - Initial download target < 10 MB. Bosses are preloaded during the Prep before their round.
 
 ## Testing the client
-- Unit tests: `StateMirror` mapping, joystick math, `MoveInputSender`, `Prediction`, interpolation, `UnitInstances`, overlay formatting.
+- Unit tests: `StateMirror` mapping, joystick math, `MoveInputSender`, `Prediction`, interpolation, `RingBatch`, `PlaceholderBodies`, the view factory (placeholder until load, load failure, remove before load, disposal, rings, draw calls, `yawOffset`, death, context loss), `AnimInputs`, overlay formatting.
 - Playwright (`e2e/`): desktop right-click moves and WASD doesn't; mobile joystick drag moves and a tap doesn't; `?chasers=100` stays within 150 draw calls ([testing](testing.md)). The crowd test needs a server with `ARENA_DEBUG=1`.
 
 **Debug (dev builds):** keys C/X/G (spawn 3 chasers / clear chasers / toggle path/flow viz) with matching 44 px buttons, `?chasers=N`, an overlay with draw calls, KB/s, movement ms and the team level, and `window.__debug` (`ownPosition`, `predictedPosition`, `entityCount` (units only), `connected`, `drawCalls`, `heroStats`, `ownHealth`).

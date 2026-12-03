@@ -19,7 +19,7 @@ export default tseslint.config(
   {
     files: ['packages/shared/**/*.ts'],
     rules: restrict(
-      ['three', 'colyseus', '@arena/server', '@arena/client'].map((name) => ({
+      ['three', 'colyseus', '@arena/server', '@arena/client', '@arena/visuals'].map((name) => ({
         name,
         message: 'packages/shared must stay pure (no rendering, networking or app imports).',
       })),
@@ -39,9 +39,23 @@ export default tseslint.config(
     },
   },
   {
+    // Client-only building blocks (ADR 0012): three + @arena/shared's public API, never apps, servers or sim internals.
+    files: ['packages/visuals/**/*.ts'],
+    rules: restrict(
+      ['colyseus', '@arena/server', '@arena/client'].map((name) => ({
+        name,
+        message: 'packages/visuals may import three and @arena/shared only (no apps or networking).',
+      })),
+      [
+        { group: ['@colyseus/*', 'node:*'], message: 'packages/visuals is client-only rendering code.' },
+        { group: ['@arena/shared/*', '**/shared/src/**', '**/apps/**'], message: "Import @arena/shared's public API, never its internals or apps." },
+      ],
+    ),
+  },
+  {
     files: ['apps/server/**/*.ts'],
     rules: restrict(
-      ['three', '@arena/client'].map((name) => ({ name, message: 'Server must not import client/rendering code.' })),
+      ['three', '@arena/client', '@arena/visuals'].map((name) => ({ name, message: 'Server must not import client/rendering code.' })),
       [],
     ),
   },

@@ -35,7 +35,7 @@ export function createIntentIngestSystem(): System {
     }
     const shape = ctx.services.zones.get(world.getOrThrow(e, Zone).zone);
     if (!moveTarget(intent.x, intent.y, shape ? world.getOrThrow(e, Collider).radius : 0, shape, target)) return;
-    cancelAttack(s);
+    cancelAttack(world, e, s);
     s.moveTo = { x: target.x, y: target.y };
     issueMoveTo(world, ctx, e, target.x, target.y);
   };
@@ -60,7 +60,7 @@ export function createIntentIngestSystem(): System {
     }
     // Any movement order from a player cancels its attack (moving cancels a windup; recovery still runs).
     const attack = world.get(e, AttackState);
-    if (attack && !trusted) cancelAttack(attack);
+    if (attack && !trusted) cancelAttack(world, e, attack);
     motion.lastDist = Infinity;
     motion.stuckTicks = 0;
     switch (intent.type) {

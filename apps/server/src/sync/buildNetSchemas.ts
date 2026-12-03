@@ -18,6 +18,7 @@ export interface NetEntityLike {
   unitStats?: { maxHp: number; moveSpeed: number; attackRange: number } & Record<string, unknown>;
   dead?: { respawnAt: number } & Record<string, unknown>;
   ccFlags?: { targetable: boolean; phasing: boolean } & Record<string, unknown>;
+  actionView?: { action: number; slot: number; seq: number; startTick: number; hitTick: number } & Record<string, unknown>;
   abilityCooldowns?: AbilityCooldownsData & Record<string, unknown>;
   projectileView?: { radius: number } & Record<string, unknown>;
   health?: { hp: number } & Record<string, unknown>;

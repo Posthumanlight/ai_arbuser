@@ -1,5 +1,5 @@
 import { Color, InstancedMesh, Matrix4, MeshBasicMaterial, PlaneGeometry, Vector3, type Quaternion, type Scene } from 'three';
-import { STYLE_COLORS, type UnitStyle } from './UnitInstances';
+import { STYLE_COLORS, type UnitStyle } from './RingBatch';
 
 const BAR_W = 1.0;
 const HP_H = 0.11;
@@ -27,7 +27,7 @@ const STRIDE = 4;
  * HP bars over every unit, plus a hero-resource bar for units that declare one (ADR 0014): 4 InstancedMeshes
  * (hp bg/fill, resource bg/fill), so `drawCalls` is 4 for any number of units. Bars face the camera; fills are
  * left-anchored. Units without a resource hide that pair (no shipped hero has one yet).
- * Slots are reused like UnitInstances; capacity doubles when exceeded.
+ * Slots are reused like the unit views (InstancedParts); capacity doubles when exceeded.
  */
 export class ResourceBars {
   readonly drawCalls = 4;

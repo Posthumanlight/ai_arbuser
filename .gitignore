@@ -11,3 +11,4 @@ playwright-report/
 playwright/.cache/
 .superpowers/
 .DS_Store
+apps/client/public/models/

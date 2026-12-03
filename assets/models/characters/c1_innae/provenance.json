@@ -1,0 +1,9 @@
+{
+  "id": "c1_innae",
+  "generator": "Meshy.ai",
+  "licence": "Private licence per Meshy.ai subscription terms",
+  "rig": "Meshy.ai auto-rig (Mixamo-compatible bone names)",
+  "clips": "Meshy.ai animation library",
+  "prompt": "owner to fill",
+  "source": "innae_with_animations.glb"
+}

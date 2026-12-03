@@ -55,6 +55,7 @@ import { createEffectContext } from './effects/context';
 import { createEffectResolveSystem } from './effects/effectResolveSystem';
 import { createWorldTargetEnv } from './targeting/worldTargetEnv';
 import { createDeathSystem } from './combat/deathSystem';
+import { ActionView, createActionView } from './combat/actionView';
 import { AttackState, AutoAttack, createAttackState, createAutoAttackSystem } from './combat/autoAttack';
 import { createProjectileSystem } from './combat/projectile';
 import { AbilityCooldowns, AbilitySet } from './abilities/abilitySet';
@@ -292,6 +293,7 @@ export function createSimulation(o: SimulationOptions): Simulation {
         world.add(e, AbilitySet, { slots, pending: null, casting: null });
         world.add(e, AbilityCooldowns, createCooldownView(def.abilities));
       }
+      if (def.abilities || def.attack) world.add(e, ActionView, createActionView());
       if (def.attack) {
         world.add(e, AutoAttack, { windupFrac: def.attack.windupFrac });
         world.add(e, AttackState, createAttackState());

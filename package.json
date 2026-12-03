@@ -8,13 +8,17 @@
     "tools/*"
   ],
   "scripts": {
+    "predev": "npm run assets",
     "dev": "concurrently -k -n server,client -c blue,green \"npm run dev -w @arena/server\" \"npm run dev -w @arena/client\"",
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
+    "prebuild": "npm run assets",
     "build": "npm run build -w @arena/client",
+    "pree2e": "npm run assets",
     "e2e": "playwright test",
-    "bench": "vitest bench --run --reporter=verbose"
+    "bench": "vitest bench --run --reporter=verbose",
+    "assets": "npm run assets -w @arena/model-pipeline"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

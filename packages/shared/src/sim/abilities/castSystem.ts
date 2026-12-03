@@ -2,6 +2,7 @@ import type { EntityId, World } from '../../ecs';
 import { evaluateScalar } from '../../data/scalar';
 import { Facing, Position } from '../components/core';
 import type { SimContext, System } from '../context';
+import { ACTION_CAST, setAction } from '../combat/actionView';
 import { isActive } from '../combat/life';
 import { createEffectContext, unitLevel, type EffectContext } from '../effects/context';
 import { secondsToTicks } from '../phases';
@@ -9,7 +10,7 @@ import type { StatKey } from '../stats/stats';
 import { ForcedMotion } from '../movement/forcedMotion';
 import { AbilitySet, type AbilitySetData } from './abilitySet';
 import { setSlotCooldown, slotReadyAt } from './cooldowns';
-import type { AbilityDef, AbilitySlot } from './types';
+import { CASTABLE_SLOTS, type AbilityDef, type AbilitySlot } from './types';
 import { validateCast, type CastView } from './validateCast';
 
 /** A cast resolves: its effects enqueue, `castCompleted` is emitted and `onCast` fires (its single fire point). */
@@ -68,6 +69,7 @@ export function createCastSystem(): System {
       dir: { x: dx, y: dy },
     });
     ctx.events.emit({ type: 'castStarted', unit: e, abilityId: ability.id });
+    setAction(world, e, ACTION_CAST, CASTABLE_SLOTS.indexOf(slot), ctx.tick, ctx.tick);
     const castTicks = ability.castTime ? secondsToTicks(ability.castTime) : 0;
     if (castTicks > 0) {
       set.casting = { slot, abilityId: ability.id, endsAt: ctx.tick + castTicks, ctx: effectCtx };

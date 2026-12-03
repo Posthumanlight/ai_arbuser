@@ -12,6 +12,7 @@ import { selectTargets, type TargetQuery } from '../targeting/selectTargets';
 import type { ZoneId } from '../../data/maps/types';
 import type { TargetFilter } from '../targeting/types';
 import { isActive } from './life';
+import { ACTION_ATTACK, clearAction, setAction } from './actionView';
 
 /** From the unit def (`attack`): melee only in M4. */
 export const AutoAttack = defineComponent<{ windupFrac: number }>('autoAttack');
@@ -41,12 +42,15 @@ export function createAttackState(): AttackStateData {
 }
 
 /** A move/stop order (or death): drop the target and any attack-move; a windup is cancelled, recovery is not. */
-export function cancelAttack(s: AttackStateData): void {
+export function cancelAttack(world: World, e: EntityId, s: AttackStateData): void {
   s.target = null;
   s.chase = false;
   s.auto = false;
   s.moveTo = null;
-  if (s.phase === 'windup') s.phase = 'idle';
+  if (s.phase === 'windup') {
+    s.phase = 'idle';
+    clearAction(world, e);
+  }
 }
 
 /**
@@ -117,7 +121,10 @@ export function createAutoAttackSystem(): System {
         if (!isActive(world, e)) continue;
         if (anyForced && world.has(e, ForcedMotion)) {
           // Swings are suspended during forced motion; the target and orders are kept for after it.
-          if (s.phase === 'windup') s.phase = 'idle';
+          if (s.phase === 'windup') {
+            s.phase = 'idle';
+            clearAction(world, e);
+          }
           continue;
         }
         if (s.phase === 'recovery' && tick >= s.phaseEndsAt) s.phase = 'idle';
@@ -125,7 +132,10 @@ export function createAutoAttackSystem(): System {
           s.target = null;
           s.chase = false;
           s.auto = false;
-          if (s.phase === 'windup') s.phase = 'idle';
+          if (s.phase === 'windup') {
+            s.phase = 'idle';
+            clearAction(world, e);
+          }
         }
         const range = ctx.services.stats.get(e, 'attackRange');
         const motion = world.get(e, Motion);
@@ -149,7 +159,10 @@ export function createAutoAttackSystem(): System {
         if (s.target === null) continue;
 
         if (gap(world, e, s.target) > range) {
-          if (s.phase === 'windup') s.phase = 'idle';
+          if (s.phase === 'windup') {
+            s.phase = 'idle';
+            clearAction(world, e);
+          }
           if (s.auto) {
             // An auto-acquired target walked away: drop it and pick whoever is in range now (next tick).
             s.target = null;
@@ -168,6 +181,7 @@ export function createAutoAttackSystem(): System {
           s.swingStart = tick - s.readyAt < 1 ? s.readyAt : tick;
           s.phase = 'windup';
           s.phaseEndsAt = s.swingStart + period * world.getOrThrow(e, AutoAttack).windupFrac;
+          setAction(world, e, ACTION_ATTACK, 0, s.swingStart, s.phaseEndsAt);
           const p = world.getOrThrow(e, Position);
           const tp = world.getOrThrow(s.target, Position);
           const facing = world.get(e, Facing);

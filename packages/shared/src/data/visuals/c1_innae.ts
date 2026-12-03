@@ -39,6 +39,7 @@ export const INNAE_VISUAL: SkinnedVisual = {
     // DRAFT trim: skip the wind-up of the 3.17 s source clip.
     'cast.W': { clip: 'Left_Slash', loop: false, range: [0.6, 1.8] },
     'cast.E': { clip: 'Skill_01', loop: false },
-    'cast.R': { clip: 'Charged_Spell_Cast', loop: false, layer: 'upper' },
+    // Like every action, upper body while moving (she keeps running), full body when standing.
+    'cast.R': { clip: 'Charged_Spell_Cast', loop: false },
   },
 };

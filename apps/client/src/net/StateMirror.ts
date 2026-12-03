@@ -101,6 +101,11 @@ export class StateMirror {
     }
   }
 
+  /** True once a timed patch calibrated server clock → tick time (`renderTime` is meaningless before). */
+  get calibrated(): boolean {
+    return this.offset !== null;
+  }
+
   /**
    * Tick-time instant to render at: the server clock now (RoomClock `renderNow()`, slew-smoothed and
    * RTT-corrected by the SDK) mapped to tick time, minus the interpolation delay.

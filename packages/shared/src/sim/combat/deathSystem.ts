@@ -4,6 +4,7 @@ import { Dead, Dying, Motion, PathState, UnitKind } from '../components/core';
 import type { System } from '../context';
 import { secondsToTicks } from '../phases';
 import { despawnUnit } from '../spawn/despawnUnit';
+import { clearAction } from './actionView';
 import { AttackState, cancelAttack } from './autoAttack';
 import { AbilitySet } from '../abilities/abilitySet';
 import { endForcedMotion } from '../movement/forcedMotion';
@@ -44,9 +45,10 @@ export function createDeathSystem(): System {
           }
           const attack = world.get(e, AttackState);
           if (attack) {
-            cancelAttack(attack);
+            cancelAttack(world, e, attack);
             attack.phase = 'idle';
           }
+          clearAction(world, e);
           const set = world.get(e, AbilitySet);
           if (set) {
             set.pending = null;

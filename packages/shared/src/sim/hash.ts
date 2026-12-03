@@ -1,6 +1,7 @@
 import type { World } from '../ecs';
 import { Health, HeroResource, Modifiers, Motion, Position, Stats } from './components/core';
 import { statIndex } from './stats/stats';
+import { ActionView } from './combat/actionView';
 import { AttackState } from './combat/autoAttack';
 import { Projectile } from './combat/projectile';
 import { Statuses } from './status/statuses';
@@ -40,6 +41,8 @@ export function hashWorld(world: World, tick: number): string {
     if (pr) feed(`:p${pr.travelled.toFixed(4)}`);
     const a = world.get(e, AttackState);
     if (a) feed(`:a${a.phase}${a.target ?? '-'}${a.phaseEndsAt.toFixed(3)}`);
+    const av = world.get(e, ActionView);
+    if (av) feed(`:v${av.action}${av.slot}${av.seq}`);
     const res = world.get(e, HeroResource);
     if (res) feed(`:r${res.cur.toFixed(3)}/${res.max.toFixed(1)}`);
     const st = world.get(e, Statuses);

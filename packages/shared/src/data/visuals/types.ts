@@ -20,11 +20,17 @@ export interface ClipMeta {
   readonly range?: readonly [number, number];
   /** What the sim timing stretches the clip to: the windup, a dash's duration, or nothing (plays at `speed`). */
   readonly fit?: 'windup' | 'dash' | 'none';
-  /** `upper` blends the clip over the upper body only, so legs keep running. */
+  /**
+   * Actions only. By default (or `upper`) an action plays full body when standing or dashing and over the
+   * upper body only while moving, so the legs keep running; `full` keeps it full body even while moving.
+   */
   readonly layer?: 'full' | 'upper';
   /** Keep the clip's root motion (death falls); otherwise root translation is stripped. */
   readonly keepRoot?: boolean;
-  /** Playback speed multiplier when no `fit` applies. */
+  /**
+   * Playback speed multiplier when no `fit` applies. For the locomotion roles (`run`, `walk`) it is instead the
+   * clip's natural ground speed in units/s: the controller plays them at `timeScale = speed / this`.
+   */
   readonly speed?: number;
   /** Alternative clips cycled per use (basic attacks); `clip` is the first. */
   readonly variants?: readonly string[];

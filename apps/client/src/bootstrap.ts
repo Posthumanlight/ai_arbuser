@@ -52,11 +52,15 @@ import { createScene } from './render/createScene';
 import { simToWorld } from './render/coords';
 import { barFill } from './render/barMath';
 import { ResourceBars } from './render/ResourceBars';
-import { UNTARGETABLE_OPACITY, UnitInstances, type UnitStyle } from './render/UnitInstances';
+import { loadUnitModel } from '@arena/visuals';
+import { AnimInputs, animTicks, type AnimTicks } from './render/animInputs';
+import { UNTARGETABLE_OPACITY } from './render/bodyViews';
+import type { UnitStyle } from './render/RingBatch';
+import { createUnitViews, type UnitAnimDebug } from './render/viewFactory';
 
 const INTERP_DELAY_MS = 100;
 const MAX_DPR = 2;
-const UNIT_CAPACITY = 64; // UnitInstances doubles this when exceeded
+const UNIT_CAPACITY = 64; // the instanced unit views double this when exceeded
 /** The Preact HUD reads the mirror at most this often (client.md: ≤ 10 Hz). */
 const HUD_REFRESH_MS = 100;
 
@@ -94,6 +98,8 @@ declare global {
       match(): { phase: string; round: number; standings: { team: string; total: number; outcome: string; alive: number; mine: boolean }[]; placings: string[] | null };
       /** Sends a debug message (server ignores it unless ARENA_DEBUG). */
       send(type: string, message: unknown): void;
+      /** A unit's body: placeholder or skinned, and for a skinned one its current clip role and action; null for an unknown id. */
+      unitAnim(id: string): UnitAnimDebug | null;
     };
   }
 }
@@ -123,7 +129,13 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   });
 
   const mirror = new StateMirror();
-  const units = new UnitInstances(scene, UNIT_CAPACITY);
+  // Unit views: rings + a placeholder or skinned body per visual; skinned models load lazily from the served path.
+  const units = createUnitViews(scene, UNIT_CAPACITY, { load: (def) => loadUnitModel(def, `${import.meta.env.BASE_URL}${def.model}`) });
+  const anims = new AnimInputs();
+  const ticks: AnimTicks = { own: 0, remote: 0 };
+  // WebGL context loss (mobile tab switches): skinned bodies are freed and rebuilt from the cached templates.
+  renderer.domElement.addEventListener('webglcontextlost', () => units.contextLost());
+  renderer.domElement.addEventListener('webglcontextrestored', () => units.contextRestored());
   const bars = new ResourceBars(scene, UNIT_CAPACITY);
   /** Mirror id of the match singleton (synced team progress); null until it arrives. */
   /** The own team's TeamProgress (looked up each time: team entities may arrive before the own hero). */
@@ -298,6 +310,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
         return { phase: v.phase, round: v.round, standings: v.standings.map((s) => ({ ...s })), placings: v.placings ? [...v.placings] : null };
       },
       send: (type, message) => debugSend?.(type, message),
+      unitAnim: (id) => units.debugOf(id),
     };
   }
 
@@ -310,6 +323,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   mirror.onAdd = (id) => pendingAdds.push(id);
   mirror.onRemove = (id) => {
     units.remove(id);
+    anims.forget(id);
     bars.remove(id);
     projectiles.remove(id);
     styles.delete(id);
@@ -329,7 +343,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
       if (!me || !isUnitEntity(me)) continue; // the match singleton is not drawn
       const style = styleOf(id, ownTeam);
       styles.set(id, style);
-      units.add(id, style, (me.components.visual as { visualId?: string } | undefined)?.visualId);
+      units.add(id, (me.components.visual as { visualId?: string } | undefined)?.visualId, style);
       bars.add(id, style, me.components.heroResource !== undefined);
     }
     pendingAdds.length = 0;
@@ -427,6 +441,8 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     last = now;
     prediction?.frame(now); // reconcile + send this frame's input steps, before any pose is read
     const renderAt = mirror.renderTime(clock?.renderNow() ?? 0, INTERP_DELAY_MS);
+    // Animation clocks on the synced tick timeline: remote units at the interpolation render time, the own hero at "now".
+    animTicks(renderAt, INTERP_DELAY_MS, mirror.calibrated, mirror.tick, ticks);
     const ownId = mirror.ownEntity(sessionId)?.id;
     const predictedId = prediction?.ownEntityId() ?? null;
     for (const [id, me] of mirror.entities) {
@@ -434,30 +450,30 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
         if (me.interp.sample(renderAt, tmp)) projectiles.setPose(id, tmp.x, tmp.y);
         continue;
       }
-      if (me.components.dead) {
-        // Dead heroes stay in the world (they respawn): hidden, not removed.
+      const dead = me.components.dead !== undefined;
+      const animated = units.animates(id);
+      if (dead && !animated) {
+        // Dead heroes stay in the world (they respawn): a placeholder hides; a skinned body plays its death.
         units.hide(id);
         bars.hide(id);
         continue;
       }
-      // Untargetable (synced ccFlags, e.g. Innae's R) renders see-through; a per-instance attribute, no extra draw call.
+      // Untargetable (synced ccFlags, e.g. Innae's R) renders see-through (the shared hashed-alpha fade, no extra draw call).
       units.setOpacity(id, mirrorTargetable(me.components) ? 1 : UNTARGETABLE_OPACITY);
-      if (id === predictedId && prediction) {
-        const p = prediction.ownPose();
-        if (p) {
-          units.setPose(id, p.x, p.y, prediction.ownFacing());
-          setBars(id, me, p.x, p.y);
-          ownPos.set(p.x, 0, p.y);
-          continue;
-        }
-      }
-      if (!me.interp.sample(renderAt, tmp)) continue;
-      const facing = (me.components.facing as { angle?: number } | undefined)?.angle ?? 0;
+      const p = id === predictedId && prediction ? prediction.ownPose() : null;
+      const own = p !== null;
+      if (p) {
+        tmp.x = p.x;
+        tmp.y = p.y;
+      } else if (!me.interp.sample(renderAt, tmp)) continue;
+      const facing = own && prediction ? prediction.ownFacing() : ((me.components.facing as { angle?: number } | undefined)?.angle ?? 0);
       units.setPose(id, tmp.x, tmp.y, facing);
-      setBars(id, me, tmp.x, tmp.y);
-      if (id === ownId) ownPos.set(tmp.x, 0, tmp.y);
+      if (animated) units.setAnim(id, anims.build(me, own ? ticks.own : ticks.remote, tmp.x, tmp.y, own, dt));
+      if (dead) bars.hide(id);
+      else setBars(id, me, tmp.x, tmp.y);
+      if (own || id === ownId) ownPos.set(tmp.x, 0, tmp.y);
     }
-    units.commit();
+    units.update(dt);
     bars.commit(rig.camera.quaternion);
     projectiles.commit();
     updateHud();

@@ -118,7 +118,9 @@ describe('StateMirror', () => {
   it('a patch without a server time (before the first clock sample) does not calibrate', () => {
     const m = new StateMirror();
     m.commit(5, at(0));
+    expect(m.calibrated).toBe(false);
     m.commit(20, at(5000));
+    expect(m.calibrated).toBe(true);
     expect(m.renderTime(5100, 100)).toBe(1000);
   });
 
