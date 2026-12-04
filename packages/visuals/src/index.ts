@@ -18,6 +18,8 @@ export {
   type UnitModel,
   type UnitModelTemplate,
 } from './loadUnitModel';
-export { STRIDE_SAMPLE_HZ, PLANTED_BAND, measureStrideSpeed, naturalGroundSpeed } from './strideSpeed';
+export { STRIDE_SAMPLE_HZ, PLANTED_BAND, measureStrideSpeed, naturalGroundSpeed, sampleFeet, type FootSamples } from './strideSpeed';
+export { findNeutralTimes } from './neutralTimes';
+export { waitToExit } from './waitToExit';
 export { TURN_SETTLE_DEGREES, stepYaw, wrapAngle } from './yaw';
 export { UPPER_BODY_ROOT, upperBodyClip } from './upperBody';

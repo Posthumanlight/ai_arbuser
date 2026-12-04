@@ -1,3 +1,4 @@
+import type { AttackStyle } from '../combat';
 import type { Scalar } from '../scalar';
 import type { EffectDef } from '../../sim/effects/types';
 import type { ModOp } from '../../sim/stats/modifiers';
@@ -49,6 +50,11 @@ export interface StatusDef {
   /** Effects every `interval` seconds after application (first pulse at +interval). */
   readonly periodic?: { readonly interval: number; readonly effects: readonly EffectDef[] };
   readonly triggers?: readonly TriggerDef[];
+  /**
+   * The style of the holder's basic-attack swings while the status is held (`attackStyleOf`: the first held status
+   * in application order that declares one wins); a visual maps `attack.<style>` to a clip. Absent = `default`.
+   */
+  readonly attackStyle?: AttackStyle;
   /** Not shown to players. */
   readonly hidden?: boolean;
 }

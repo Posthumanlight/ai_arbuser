@@ -1,6 +1,7 @@
 import { AnimationMixer, LoopOnce, LoopRepeat, type AnimationActionLoopStyles, type AnimationClip, type Object3D } from 'three';
 import type { ActionKey, ClipRole, SkinnedVisual } from '@arena/shared';
-import { CROSSFADE_SECONDS, decide, playSpan, type AnimDecision, type AnimInput } from './animationCore';
+import { CROSSFADE_SECONDS, decide, groundTimeScale, playSpan, type AnimDecision, type AnimInput } from './animationCore';
+import { waitToExit } from './waitToExit';
 
 /**
  * Weight of an upper-body action over the locomotion under it. three's mixer averages the weights per bone,
@@ -11,6 +12,8 @@ export const UPPER_LAYER_WEIGHT = 50;
 /** An action track further than this (real seconds) from the sim clock is re-seeked. */
 export const SEEK_TOLERANCE_SECONDS = 0.05;
 const HIT_DONE_EPSILON = 1e-9;
+/** The walk held for a neutral stop plays at least at the clip's natural tempo (the floor of her cruise tempo, see `heldTempo`). */
+const HOLD_MIN_TIMESCALE = 1;
 
 /** The part of three's `AnimationAction` the controller drives (a fake in tests). */
 export interface ActionLike {
@@ -43,6 +46,8 @@ export interface AnimatedModel {
     readonly clips: ReadonlyMap<string, AnimationClip>;
     readonly upperClips: ReadonlyMap<string, AnimationClip>;
     readonly clipDurations: ReadonlyMap<string, number>;
+    /** Neutral moments of a looping clip (`UnitModelTemplate.exitTimes`); absent = none, so a stop is never deferred. */
+    exitTimes?(clip: string): readonly number[];
   };
 }
 
@@ -60,11 +65,14 @@ interface Track {
  * - **Seeking:** actions, hit and death (with a known tick) start at the decided time, and are re-seeked
  *   when they drift past `SEEK_TOLERANCE_SECONDS`; loops run on the mixer clock. One-shots clamp on their
  *   last frame (death holds it).
+ * - **Neutral stop:** locomotion → idle is deferred to the clip's next exit time (`waitToExit`, at most half a cycle):
+ *   the walk keeps playing at its last tempo, and only then crossfades to idle, so she settles from a neutral pose.
+ *   Moving again continues the walk untouched; an action, dash, hit or death is never deferred.
  * - **Hit:** a flinch, once started, plays its range to the end while the unit stays idle.
  */
 export class AnimationController {
   /** DEV/e2e: what the last `update` decided: the base role and its clip and tempo, and the action. */
-  readonly debug: { role: ClipRole | null; action: ActionKey | null; clip: string | null; timeScale: number | null } = { role: null, action: null, clip: null, timeScale: null };
+  readonly debug: { role: ClipRole | null; action: ActionKey | null; clip: string | null; timeScale: number | null; actionClip: string | null; actionTimeScale: number | null } = { role: null, action: null, clip: null, timeScale: null, actionClip: null, actionTimeScale: null };
   private readonly mixer: MixerLike;
   private full: Track | null = null;
   private upper: Track | null = null;
@@ -72,6 +80,10 @@ export class AnimationController {
   private readonly retiring = new Map<ActionLike, number>();
   /** The latched hit flinch and the seconds it has left. */
   private hit: { base: AnimDecision['base']; left: number } | null = null;
+  /** The locomotion base that last drove the full-body track (null when anything else did). */
+  private walk: AnimDecision['base'] | null = null;
+  /** The seconds left of a deferred stop (null when not stopping). */
+  private stopLeft: number | null = null;
 
   constructor(
     private readonly model: AnimatedModel,
@@ -84,17 +96,19 @@ export class AnimationController {
   update(input: AnimInput, dt: number): void {
     const { clips, upperClips, clipDurations } = this.model.template;
     const d = decide(this.def, clipDurations, input);
-    const base = this.latchHit(d, clipDurations);
     const act = d.action;
+    const base = this.deferStop(this.latchHit(d, clipDurations), act !== null, dt, input.moveSpeed);
     const upperClip = act?.layer === 'upper' ? upperClips.get(act.clip) : undefined;
     const fullAction = act && !upperClip ? act : null;
 
     if (fullAction) {
+      this.walk = null;
       const clip = clips.get(fullAction.clip);
       if (clip) this.setFull(`action:${fullAction.key}:${fullAction.seq}:${fullAction.clip}`, clip, false, fullAction.time, fullAction.timeScale);
     } else {
       const clip = clips.get(base.clip);
       const loop = this.def.clips[base.role]?.loop ?? true;
+      this.walk = base.role === 'run' || base.role === 'walk' ? base : null;
       if (clip) this.setFull(`role:${base.role}:${base.clip}`, clip, loop, base.time, base.timeScale);
     }
     if (act && upperClip) this.setUpper(`upper:${act.key}:${act.seq}:${act.clip}`, upperClip, act.time, act.timeScale);
@@ -104,6 +118,8 @@ export class AnimationController {
     this.debug.clip = base.clip;
     this.debug.timeScale = base.timeScale;
     this.debug.action = act?.key ?? null;
+    this.debug.actionClip = act?.clip ?? null;
+    this.debug.actionTimeScale = act?.timeScale ?? null;
     this.mixer.update(dt);
     if (this.hit) this.hit.left -= dt;
     this.retire(dt);
@@ -115,6 +131,41 @@ export class AnimationController {
     this.retiring.clear();
     this.full = null;
     this.upper = null;
+  }
+
+  /**
+   * Holds the walk while a stop waits for its next neutral moment: returns the walk's base instead of idle until the
+   * wait is over. Only locomotion → idle with nothing acting is deferred; every other decision resets the wait.
+   */
+  private deferStop(base: AnimDecision['base'], acting: boolean, dt: number, moveSpeed: number): AnimDecision['base'] {
+    const walk = this.walk;
+    if (!walk || acting || base.role !== 'idle' || !this.full) {
+      this.stopLeft = null;
+      return base;
+    }
+    if (this.stopLeft === null) {
+      const action = this.full.action;
+      const duration = action.getClip().duration;
+      const exits = this.model.template.exitTimes?.(walk.clip) ?? [];
+      this.stopLeft = waitToExit(action.time, this.heldTempo(walk.role, moveSpeed), exits, duration);
+    }
+    if (this.stopLeft <= dt) {
+      this.stopLeft = null;
+      return base;
+    }
+    this.stopLeft -= dt;
+    const { time: _seek, ...held } = walk;
+    return { ...held, timeScale: this.heldTempo(walk.role, moveSpeed) };
+  }
+
+  /**
+   * The tempo of the walk held for a neutral stop: her cruise tempo (`groundTimeScale` at the unit's `moveSpeed`,
+   * capped by the clip's `maxTimeScale` there), at least 1. The live speed decays towards 0 as she stops, which
+   * would stretch the wait without bound, so it is not used.
+   */
+  private heldTempo(role: ClipRole, moveSpeed: number): number {
+    const meta = this.def.clips[role];
+    return Math.max(meta ? groundTimeScale(role, meta, moveSpeed) : 1, HOLD_MIN_TIMESCALE);
   }
 
   /** Keeps a started flinch while the unit stays idle and nothing acts; anything else ends it. */

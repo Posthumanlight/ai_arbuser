@@ -42,7 +42,7 @@ export function hashWorld(world: World, tick: number): string {
     const a = world.get(e, AttackState);
     if (a) feed(`:a${a.phase}${a.target ?? '-'}${a.phaseEndsAt.toFixed(3)}`);
     const av = world.get(e, ActionView);
-    if (av) feed(`:v${av.action}${av.slot}${av.seq}`);
+    if (av) feed(`:v${av.action}${av.slot}${av.seq}${av.style}`);
     const res = world.get(e, HeroResource);
     if (res) feed(`:r${res.cur.toFixed(3)}/${res.max.toFixed(1)}`);
     const st = world.get(e, Statuses);

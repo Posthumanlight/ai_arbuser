@@ -105,12 +105,12 @@ class FakeMixer implements MixerLike {
   }
 }
 
-function setup() {
+function setup(exitTimes?: Readonly<Record<string, readonly number[]>>) {
   const clips = new Map(Object.entries(LENGTHS).map(([n, d]) => [n, new AnimationClip(n, d, [])] as const));
   const upperClips = new Map([['Spell', new AnimationClip('Spell.upper', LENGTHS.Spell!, [])]]);
   const clipDurations = new Map(Object.entries(LENGTHS));
   const mixer = new FakeMixer();
-  const model = { root: new Object3D(), template: { clips, upperClips, clipDurations } };
+  const model = { root: new Object3D(), template: { clips, upperClips, clipDurations, ...(exitTimes ? { exitTimes: (c: string) => exitTimes[c] ?? [] } : {}) } };
   const ctl = new AnimationController(model, DEF, mixer);
   return { ctl, mixer };
 }
@@ -134,7 +134,7 @@ describe('AnimationController (fake mixer)', () => {
     ctl.update(input(), DT);
     expect(mixer.named('Idle').playing).toBe(true);
     expect(mixer.named('Idle').loop).toBe(LoopRepeat);
-    expect(ctl.debug).toEqual({ role: 'idle', action: null, clip: 'Idle', timeScale: 1 }); // clip and tempo too (the e2e reads them)
+    expect(ctl.debug).toEqual({ role: 'idle', action: null, clip: 'Idle', timeScale: 1, actionClip: null, actionTimeScale: null }); // clip and tempo too (the e2e reads them)
     mixer.log.length = 0;
     ctl.update(input({ speed: 7.5 }), DT);
     expect(CROSSFADE_SECONDS).toBe(0.1);
@@ -292,5 +292,123 @@ describe('AnimationController (three AnimationMixer)', () => {
     expect(spine.quaternion.angleTo(rot(Z, 1))).toBeLessThan(0.05);
     expect(leg.quaternion.angleTo(rot(X, 1))).toBeLessThan(1e-3);
     ctl.dispose();
+  });
+});
+
+describe('AnimationController neutral stop (deferred locomotion to idle)', () => {
+  const EXITS = { Run: [0.3, 0.7] }; // Run is 0.8 s long at speed 5 -> timeScale 1
+
+  /** Runs until the Run clip is at least `at` seconds in (a few frames past the crossfade), then returns. */
+  function runTo(at: number) {
+    const s = setup(EXITS);
+    s.ctl.update(input({ speed: 5 }), DT);
+    while (s.mixer.named('Run').time < at) s.ctl.update(input({ speed: 5 }), DT);
+    s.mixer.log.length = 0;
+    return s;
+  }
+
+  it('keeps the walk until the next exit time, then crossfades to idle', () => {
+    const { ctl, mixer } = runTo(0.1);
+    let frames = 0;
+    let at = -1;
+    while (frames++ < 120 && !mixer.log.includes('crossFade Run->Idle 0.1')) {
+      at = mixer.named('Run').time;
+      ctl.update(input({ speed: 0 }), DT);
+      if (!mixer.log.includes('crossFade Run->Idle 0.1')) expect(ctl.debug).toMatchObject({ role: 'run', clip: 'Run' });
+    }
+    expect(mixer.log).toContain('crossFade Run->Idle 0.1');
+    expect(at).toBeGreaterThan(0.3 - 2 * DT); // the fade began at the exit time (within a frame), not at the stop
+    expect(at).toBeLessThan(0.3 + 2 * DT);
+    expect(mixer.log.filter((l) => l.startsWith('reset Run'))).toEqual([]);
+  });
+
+  it('wraps: stopping just before the clip end waits for an exit time past the wrap', () => {
+    const s = setup({ Run: [0.05] });
+    s.ctl.update(input({ speed: 5 }), DT);
+    while (s.mixer.named('Run').time < 0.72) s.ctl.update(input({ speed: 5 }), DT);
+    s.mixer.log.length = 0;
+    // 0.8 - 0.72 + 0.05 = 0.13 s away, under the half-cycle cap (0.4)
+    for (let i = 0; i < 4; i++) s.ctl.update(input({ speed: 0 }), DT);
+    expect(s.mixer.log).not.toContain('crossFade Run->Idle 0.1');
+    for (let i = 0; i < 20; i++) s.ctl.update(input({ speed: 0 }), DT);
+    expect(s.mixer.log).toContain('crossFade Run->Idle 0.1');
+  });
+
+  it('moving again during the wait continues the walk: no crossfade, no restart', () => {
+    const { ctl, mixer } = runTo(0.1);
+    for (let i = 0; i < 3; i++) ctl.update(input({ speed: 0 }), DT);
+    const t = mixer.named('Run').time;
+    ctl.update(input({ speed: 5 }), DT);
+    for (let i = 0; i < 60; i++) ctl.update(input({ speed: 5 }), DT);
+    expect(mixer.log.filter((l) => l.startsWith('crossFade') || l.startsWith('reset'))).toEqual([]);
+    expect(mixer.named('Run').time).toBeGreaterThan(t);
+    // a later stop waits again (the pending wait did not leak)
+    mixer.log.length = 0;
+    ctl.update(input({ speed: 0 }), DT);
+    expect(mixer.log).not.toContain('crossFade Run->Idle 0.1');
+  });
+
+  it('holds the walk at her cruise tempo during the wait: groundTimeScale at moveSpeed, floored at 1 (not the decayed speed)', () => {
+    for (const [moveSpeed, expected] of [[7.5, 1.5], [10, 2], [2.5, 1]] as const) {
+      const { ctl, mixer } = runTo(0.05);
+      ctl.update(input({ speed: moveSpeed, moveSpeed }), DT);
+      ctl.update(input({ speed: moveSpeed * 0.5, moveSpeed }), DT); // the speed decays as she stops: still the run clip, half its tempo
+      ctl.update(input({ speed: 0, moveSpeed }), DT);
+      expect(mixer.named('Run').timeScale).toBeCloseTo(expected, 9);
+      expect(ctl.debug.timeScale).toBeCloseTo(expected, 9);
+    }
+  });
+
+  it('the wait is at most half a cycle at the held tempo in real time (cruise 1x: 0.4 s; cruise 2x: 0.2 s)', () => {
+    for (const [moveSpeed, tempo] of [[5, 1], [10, 2]] as const) {
+      const { ctl, mixer } = runTo(0.05);
+      ctl.update(input({ speed: 0.05, moveSpeed }), DT);
+      let frames = 0;
+      while (frames++ < 120 && !mixer.log.includes('crossFade Run->Idle 0.1')) ctl.update(input({ speed: 0, moveSpeed }), DT);
+      expect(mixer.log).toContain('crossFade Run->Idle 0.1');
+      expect(frames * DT).toBeLessThanOrEqual(0.4 / tempo + 2 * DT); // half of the 0.8 s clip at the held tempo
+      expect(mixer.named('Run').timeScale).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it('an action, a hit or death during the wait act immediately (no deferral)', () => {
+    const cases: Array<[string, Partial<AnimInput>, string]> = [
+      ['action', { action: { kind: 'attack', seq: 0, startTick: 100, hitTick: 106 } }, 'crossFade Run->SlashA 0.1'],
+      ['hit', { hurt: true }, 'crossFade Run->Flinch 0.1'],
+      ['death', { dead: true }, 'crossFade Run->Fall 0.1'],
+    ];
+    for (const [, over, expected] of cases) {
+      const { ctl, mixer } = runTo(0.1);
+      ctl.update(input({ speed: 0 }), DT);
+      expect(mixer.log).not.toContain('crossFade Run->Idle 0.1');
+      mixer.log.length = 0;
+      ctl.update(input({ speed: 0, nowTick: 101, ...over }), DT);
+      expect(mixer.log).toContain(expected);
+    }
+  });
+
+  it('a dash during the wait keeps the run going without an idle crossfade', () => {
+    const { ctl, mixer } = runTo(0.1);
+    ctl.update(input({ speed: 0 }), DT);
+    ctl.update(input({ speed: 0, dash: { startTick: 100, durationTicks: 10 } }), DT);
+    expect(mixer.log.filter((l) => l.startsWith('crossFade'))).toEqual([]);
+    expect(ctl.debug.role).toBe('run');
+  });
+
+  it('crossfades at once when the clip has no exit times (or the template cannot say)', () => {
+    for (const s of [setup(), setup({ Run: [] })]) {
+      s.ctl.update(input({ speed: 5 }), DT);
+      s.mixer.log.length = 0;
+      s.ctl.update(input({ speed: 0 }), DT);
+      expect(s.mixer.log).toContain('crossFade Run->Idle 0.1');
+    }
+  });
+
+  it('crossfades at once when an exit time is exactly now', () => {
+    const s = setup({ Run: [0] });
+    s.ctl.update(input({ speed: 5 }), 0); // time stays 0
+    s.mixer.log.length = 0;
+    s.ctl.update(input({ speed: 0 }), DT);
+    expect(s.mixer.log).toContain('crossFade Run->Idle 0.1');
   });
 });

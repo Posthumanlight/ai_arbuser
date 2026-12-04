@@ -15,19 +15,20 @@ interface Pose {
   readonly scale: Vector3;
 }
 
+/** A clip sampled over one cycle: per foot the root-space height (y) and forward position (z) at `steps + 1` evenly spaced times `i * dt`. */
+export interface FootSamples {
+  readonly steps: number;
+  readonly dt: number;
+  readonly height: readonly (readonly number[])[];
+  readonly depth: readonly (readonly number[])[];
+}
+
 /**
- * The ground speed (units/s along the model's forward axis +Z, in `root`'s space) a locomotion clip covers at
- * its natural pace, i.e. the clip's `speed` for the controller's `timeScale = speed / clipSpeed`.
- *
- * Locomotion clips are in place (root motion stripped by the pipeline), so the stride is read off the feet: the
- * clip is sampled at 60 Hz over one cycle; per foot, the planted samples are those within `PLANTED_BAND` of the
- * foot's height range above its lowest point; the speed is the planted feet's total backward travel (-dz)
- * divided by their total planted time. Null when a foot bone is missing, a foot never lifts, or nothing sweeps.
- *
- * The clip is sampled through a temporary mixer; the nodes' transforms are restored afterwards, so a template's
- * bind pose is untouched.
+ * Samples the feet's root-space positions over one cycle of `clip` at `STRIDE_SAMPLE_HZ` (the one FK sampler of
+ * the stride measurement and the neutral-time detection), through a temporary mixer; the nodes' transforms are
+ * restored afterwards, so a template's bind pose is untouched. Null when there are no feet or a foot bone is missing.
  */
-export function measureStrideSpeed(root: Object3D, clip: AnimationClip, feet: readonly string[]): number | null {
+export function sampleFeet(root: Object3D, clip: AnimationClip, feet: readonly string[]): FootSamples | null {
   const bones = feet.map((n) => root.getObjectByName(n));
   if (bones.length === 0 || bones.some((b) => b === undefined)) return null;
   const foot = bones as Object3D[];
@@ -56,23 +57,7 @@ export function measureStrideSpeed(root: Object3D, clip: AnimationClip, feet: re
         depth[k]!.push(local.z);
       });
     }
-
-    let distance = 0;
-    let time = 0;
-    foot.forEach((_, k) => {
-      const ys = height[k]!;
-      const zs = depth[k]!;
-      const low = Math.min(...ys);
-      const range = Math.max(...ys) - low;
-      if (range < MIN_LIFT) return;
-      const limit = low + range * PLANTED_BAND;
-      for (let i = 0; i < steps; i++) {
-        if (ys[i]! > limit || ys[i + 1]! > limit) continue;
-        distance += zs[i]! - zs[i + 1]!;
-        time += dt;
-      }
-    });
-    return time > 0 && distance > 0 ? distance / time : null;
+    return { steps, dt, height, depth };
   } finally {
     mixer.stopAllAction();
     mixer.uncacheRoot(root);
@@ -83,6 +68,36 @@ export function measureStrideSpeed(root: Object3D, clip: AnimationClip, feet: re
     }
     root.updateMatrixWorld(true);
   }
+}
+
+/**
+ * The ground speed (units/s along the model's forward axis +Z, in `root`'s space) a locomotion clip covers at
+ * its natural pace, i.e. the clip's `speed` for the controller's `timeScale = speed / clipSpeed`.
+ *
+ * Locomotion clips are in place (root motion stripped by the pipeline), so the stride is read off the feet: the
+ * clip is sampled (`sampleFeet`); per foot, the planted samples are those within `PLANTED_BAND` of the
+ * foot's height range above its lowest point; the speed is the planted feet's total backward travel (-dz)
+ * divided by their total planted time. Null when a foot bone is missing, a foot never lifts, or nothing sweeps.
+ */
+export function measureStrideSpeed(root: Object3D, clip: AnimationClip, feet: readonly string[]): number | null {
+  const samples = sampleFeet(root, clip, feet);
+  if (!samples) return null;
+  const { steps, dt, height, depth } = samples;
+  let distance = 0;
+  let time = 0;
+  height.forEach((ys, k) => {
+    const zs = depth[k]!;
+    const low = Math.min(...ys);
+    const range = Math.max(...ys) - low;
+    if (range < MIN_LIFT) return;
+    const limit = low + range * PLANTED_BAND;
+    for (let i = 0; i < steps; i++) {
+      if (ys[i]! > limit || ys[i + 1]! > limit) continue;
+      distance += zs[i]! - zs[i + 1]!;
+      time += dt;
+    }
+  });
+  return time > 0 && distance > 0 ? distance / time : null;
 }
 
 /**

@@ -20,6 +20,7 @@ import { shapeBounds, shapesOverlap } from './maps/shapes';
 import type { RoundDef } from './rounds';
 import { isDecreasing, SELF_RATIO_KEYS, type Scalar } from './scalar';
 import { STAT_CLAMPS } from './stats';
+import { ATTACK_STYLES } from './combat';
 import { VISUAL_DEFS } from './visuals';
 import { CHARACTER_VISUAL_ID, characterModelPath, type ClipMeta, type VisualDef } from './visuals/types';
 
@@ -45,6 +46,14 @@ function validateStats(u: UnitDef, errors: string[]): void {
 
 const TRIGGERS: ReadonlySet<string> = new Set(TRIGGER_TYPES);
 const TAGS: ReadonlySet<string> = new Set(STATUS_TAGS);
+const STYLES: ReadonlySet<string> = new Set(ATTACK_STYLES);
+/** Valid keys of a skinned visual's `actions` (`ActionKey`). */
+const ACTION_KEYS: ReadonlySet<string> = new Set([
+  'attack',
+  'cast',
+  ...ATTACK_STYLES.map((s) => `attack.${s}`),
+  ...CASTABLE_SLOTS.map((s) => `cast.${s}`),
+]);
 const SELF_RATIOS: ReadonlySet<string> = new Set(SELF_RATIO_KEYS);
 /** Slots that hold abilities and cooldowns (`reduceCooldown` targets): every slot but the passive. */
 const COOLDOWN_SLOTS: ReadonlySet<string> = new Set(CASTABLE_SLOTS);
@@ -171,6 +180,7 @@ function validateStatus(s: StatusDef, c: Check): void {
   if (!s.permanent && !(s.duration !== undefined && Number.isFinite(s.duration) && s.duration > 0)) errors.push(`${s.id}: a timed status needs a positive duration`);
   validateModifiers(s.id, s.modifiers, errors);
   for (const tag of s.tags ?? []) if (!TAGS.has(tag)) errors.push(`${s.id}: unknown tag '${String(tag)}'`);
+  if (s.attackStyle !== undefined && !STYLES.has(s.attackStyle)) errors.push(`${s.id}: unknown attackStyle '${String(s.attackStyle)}'`);
   if (s.periodic) {
     if (!(Number.isFinite(s.periodic.interval) && s.periodic.interval > 0)) errors.push(`${s.id}: periodic interval must be > 0`);
     validateEffects(`${s.id}.periodic`, s.periodic.effects, c);
@@ -280,6 +290,10 @@ function validateClip(where: string, m: ClipMeta, errors: string[]): void {
   if (m.fit === 'windup' && m.hitTime === undefined) errors.push(`${where}: a windup-fit clip needs hitTime`);
   if (m.speed !== undefined && !(Number.isFinite(m.speed) && m.speed > 0)) errors.push(`${where}: speed must be positive`);
   if (m.maxTimeScale !== undefined && !(Number.isFinite(m.maxTimeScale) && m.maxTimeScale >= 1)) errors.push(`${where}: maxTimeScale must be ≥ 1`);
+  if (m.exitTimes) {
+    if (!m.loop) errors.push(`${where}: exitTimes only apply to a looping clip`);
+    if (!m.exitTimes.every((t, i) => Number.isFinite(t) && t >= 0 && (i === 0 || t > m.exitTimes![i - 1]!))) errors.push(`${where}: exitTimes must be finite, ≥ 0 and strictly ascending`);
+  }
   if (m.range) {
     const [a, b] = m.range;
     if (!(Number.isFinite(a) && Number.isFinite(b) && a >= 0 && a < b)) errors.push(`${where}: range must satisfy 0 ≤ start < end`);
@@ -310,7 +324,10 @@ function validateVisuals(visuals: readonly VisualDef[], errors: string[]): Map<s
     if (v.actions.attack && v.actions.attack.hitTime === undefined) errors.push(`${v.id}: the attack action needs hitTime`);
     if (v.clips.death?.range) errors.push(`${v.id}.clips.death: the death clip may not have a range (the held pose is seeked; trim the clip in the pipeline)`);
     for (const [role, m] of Object.entries(v.clips)) if (m) validateClip(`${v.id}.clips.${role}`, m, errors);
-    for (const [key, m] of Object.entries(v.actions)) if (m) validateClip(`${v.id}.actions.${key}`, m, errors);
+    for (const [key, m] of Object.entries(v.actions)) {
+      if (!ACTION_KEYS.has(key)) errors.push(`${v.id}.actions.${key}: unknown action key`);
+      if (m) validateClip(`${v.id}.actions.${key}`, m, errors);
+    }
   }
   return byId;
 }

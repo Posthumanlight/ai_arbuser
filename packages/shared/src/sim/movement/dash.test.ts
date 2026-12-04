@@ -10,6 +10,9 @@ import { createTestWorld, type TestWorld } from '../../testing/createTestWorld';
 import { OPEN_ARENA_MAP } from '../../testing/fixtures';
 import { Collider, Dead, Health, Motion, Position, Zone } from '../components/core';
 import { isActive } from '../combat/life';
+import { AttackState, OrderView } from '../combat/autoAttack';
+import { ACTION_CAST, ActionView } from '../combat/actionView';
+import type { DashEffect } from '../effects/types';
 import { createEffectContext } from '../effects/context';
 import type { AbilityDef } from '../abilities/types';
 import type { SimEvent } from '../events';
@@ -352,6 +355,122 @@ describe('dash effect', () => {
     run(t, 40);
     expect(t.pos(h).x).toBeCloseTo(4, 1);
     expect(t.pos(h).y).toBeCloseTo(6, 1);
+  });
+
+  describe('cancelOrders (data flag)', () => {
+    const CANCEL_DASH: AbilityDef = {
+      ...DASH,
+      id: 'ability.test-dash-cancel',
+      effects: [{ ...(DASH.effects[0] as DashEffect), cancelOrders: true }],
+    };
+    const CANCELLER: UnitDef = { ...DASHER, id: 'unit.test-canceller', abilities: { Q: CANCEL_DASH.id } };
+    const cworld = (): TestWorld => createTestWorld({ units: [DASHER, CANCELLER, POST], abilities: [DASH, CANCEL_DASH], statuses: [HIDDEN], map: OPEN_ARENA_MAP });
+    const chero = (t: TestWorld, x = 0, y = 0): EntityId => t.spawn({ x, y }, { owner: P, defId: CANCELLER.id });
+
+    it('a far move order then Q: she stands after the dash (no goal, no walk back)', () => {
+      const t = cworld();
+      const h = chero(t);
+      t.step();
+      t.intent(P, { type: 'moveTo', x: 0, y: 12 });
+      run(t, 3);
+      dashTo(t, h, -5, 0);
+      expect(t.sim.world.getOrThrow(h, Motion).goal).toBeNull();
+      expect(t.sim.world.has(h, DashView)).toBe(false);
+      const at = t.pos(h);
+      run(t, 40);
+      expect(t.pos(h)).toEqual(at);
+    });
+
+    it('an attack-move order then Q: the attack-move is dropped', () => {
+      const t = cworld();
+      const h = chero(t);
+      t.step();
+      t.intent(P, { type: 'attackMove', x: 0, y: 12 });
+      run(t, 3);
+      dashTo(t, h, -5, 0);
+      expect(t.sim.world.getOrThrow(h, AttackState).moveTo).toBeNull();
+      expect(t.sim.world.getOrThrow(h, Motion).goal).toBeNull();
+      const at = t.pos(h);
+      run(t, 40);
+      expect(t.pos(h)).toEqual(at);
+    });
+
+    it('an attack target then Q: no target, no chase after the dash', () => {
+      const t = cworld();
+      const h = chero(t);
+      const enemy = post(t, 8, 0);
+      t.step();
+      t.intent(P, { type: 'attack', target: enemy });
+      run(t, 3);
+      dashTo(t, h, -5, 0);
+      const s = t.sim.world.getOrThrow(h, AttackState);
+      expect(s.target).toBeNull();
+      expect(s.chase).toBe(false);
+      const at = t.pos(h);
+      run(t, 40);
+      expect(t.pos(h)).toEqual(at);
+    });
+
+    it('a move order given during the dash is walked to after it', () => {
+      const t = cworld();
+      const h = chero(t);
+      t.step();
+      t.intent(P, { type: 'moveTo', x: 0, y: 12 });
+      run(t, 3);
+      t.intent(P, { type: 'cast', slot: 'Q', x: -4, y: 0 });
+      run(t, 3); // the dash is under way (orders at the cast are dropped)
+      expect(dashing(t, h)).toBe(true);
+      t.intent(P, { type: 'moveTo', x: -4, y: 6 });
+      run(t, 60);
+      expect(dashing(t, h)).toBe(false);
+      expect(t.pos(h).x).toBeCloseTo(-4, 1);
+      expect(t.pos(h).y).toBeCloseTo(6, 1);
+    });
+
+    it('OrderView.droppedAt is the tick the Q resolved (DashView.startTick - lead); an unflagged dash leaves it unset', () => {
+      const t = cworld();
+      const h = chero(t);
+      t.step();
+      expect(t.sim.world.has(h, OrderView)).toBe(false);
+      t.intent(P, { type: 'cast', slot: 'Q', x: -5, y: 0 });
+      t.step();
+      const resolveTick = t.sim.tick;
+      expect(t.sim.world.getOrThrow(h, DashView).startTick).toBe(resolveTick + DASH_LEAD_TICKS);
+      expect(t.sim.world.getOrThrow(h, OrderView).droppedAt).toBe(resolveTick);
+      const u = world({ combat: false });
+      const d = hero(u);
+      u.step();
+      dashTo(u, d, -5, 0);
+      expect(u.sim.world.has(d, OrderView)).toBe(false);
+    });
+
+    it('a dash without the flag keeps its orders (they resume after it)', () => {
+      const t = world({ combat: false });
+      const h = hero(t);
+      t.step();
+      t.intent(P, { type: 'moveTo', x: 0, y: 12 });
+      run(t, 3);
+      dashTo(t, h, -5, 0);
+      expect(t.sim.world.getOrThrow(h, Motion).goal).toMatchObject({ kind: 'point' });
+      run(t, 80);
+      expect(t.pos(h).y).toBeCloseTo(12, 1);
+    });
+
+    it('a Q cast during an attack windup keeps the cast view (the windup is cancelled, the cast action stays)', () => {
+      const t = cworld();
+      const h = chero(t);
+      const enemy = post(t, 1.4, 0);
+      t.step();
+      t.intent(P, { type: 'attack', target: enemy });
+      // Step until the swing is in its windup.
+      for (let i = 0; i < 30 && t.sim.world.getOrThrow(h, AttackState).phase !== 'windup'; i++) t.step();
+      expect(t.sim.world.getOrThrow(h, AttackState).phase).toBe('windup');
+      t.intent(P, { type: 'cast', slot: 'Q', x: -5, y: 0 });
+      t.step();
+      expect(t.sim.world.getOrThrow(h, AttackState).phase).toBe('idle');
+      expect(t.sim.world.getOrThrow(h, AttackState).target).toBeNull();
+      expect(t.sim.world.getOrThrow(h, ActionView).action).toBe(ACTION_CAST);
+    });
   });
 
   it('suspends auto-attack swings while it lasts', () => {

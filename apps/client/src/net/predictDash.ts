@@ -44,6 +44,12 @@ export function readDashView(c: Record<string, Record<string, unknown> | undefin
   return out;
 }
 
+/** The own hero's synced `orderView.droppedAt` (sim tick of its latest order drop), 0 when never. */
+export function readOrdersDroppedAt(c: Record<string, Record<string, unknown> | undefined> | undefined): number {
+  const v = c?.orderView?.droppedAt;
+  return typeof v === 'number' ? v : 0;
+}
+
 /** Forgets the followed dash: called when the predicted hero adopts the server truth (the replay re-runs it). */
 export function resetDashTrack(t: DashTrack): void {
   t.dashStart = -1;

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { DEFAULT_TURN_TIME, visualDef } from '@arena/shared';
-import { abilitySlots, debugSend, drawCalls, joinAndWait, ownDead, ownPosition, screenPos, units, unitAnim, waitSkinned, type UnitAnim, type UnitInfo, type UnitYaw, type Vec2 } from './helpers';
+import { abilitySlots, debugSend, drawCalls, heroStats, joinAndWait, ownDead, ownPosition, screenPos, units, unitAnim, waitSkinned, type UnitAnim, type UnitInfo, type UnitYaw, type Vec2 } from './helpers';
 
 /** M8 acceptance 5-7: Innae's skinned model and its animations through the browser (desktop + Pixel 7 landscape). */
 const INNAE = 'unit.innae';
@@ -26,6 +26,11 @@ const STEP_MARGIN_RAD = 0.03;
 const MAX_FRAME_MS = 100; // the client caps its frame dt at 0.1 s
 /** The most one frame of `frameMs` may turn the shown yaw when `remaining` radians are left. */
 const maxStep = (remaining: number, frameMs: number): number => remaining * (1 - 2 ** (-Math.min(frameMs, MAX_FRAME_MS) / HALF_LIFE_MS)) + STEP_MARGIN_RAD;
+/** M8.2: the Walking clip's length (s) and the slack for frame time and the predicted stop. */
+const WALK_CYCLE_S = 1.0333;
+const STOP_SLACK_S = 0.3;
+/** The held walk plays at least at its own tempo (HOLD_MIN_TIMESCALE in the controller). */
+const HOLD_MIN_TIMESCALE = 1;
 const DASH_SNAP_RAD = (5 * Math.PI) / 180;
 const FIRST_MOVE_U = 0.05;
 
@@ -192,12 +197,31 @@ test.describe('Innae model', () => {
     await expect(page.getByTestId('gallery-role:walk')).toHaveCount(0); // M8.1: Innae has no walk role, `run` is the Walking clip
     await expect(page.getByTestId('gallery-role:attack:0')).toBeVisible();
     await expect(page.getByTestId('gallery-role:attack:1')).toBeVisible();
-    for (const k of ['Q', 'W', 'E', 'R']) await expect(page.getByTestId(`gallery-action:cast.${k}`)).toBeVisible();
+    for (const k of ['Q', 'W', 'R']) await expect(page.getByTestId(`gallery-action:cast.${k}`)).toBeVisible();
+    await expect(page.getByTestId('gallery-action:cast.E')).toHaveCount(0); // M8.2: E has no cast clip
+    await expect(page.getByTestId('gallery-action:attack.empowered')).toBeVisible(); // its empowered swing is an attack style
     await page.getByTestId('gallery-role:attack:1').click();
     await expect(page.locator('body')).toHaveAttribute('data-gallery-playing', 'role:attack:1');
     await expect(page.getByTestId('gallery-hit-marker')).toBeVisible();
     await expect(page.getByTestId('gallery-info')).toContainText('Left_Hook_from_Guard');
     await page.screenshot({ path: '.superpowers/sdd/2026-12-03-m8-innae-model/screens/gallery.png' });
+
+    // M8.2: clip-time readout, pause/step, the neutral-time marks, and the stop preview (walk, then "Stop now" ends in idle).
+    await expect(page.getByTestId('gallery-time')).toContainText('clip time');
+    await page.getByTestId('gallery-pause').click();
+    const t0 = await page.getByTestId('gallery-time').textContent();
+    await page.getByTestId('gallery-step-fwd').click();
+    await expect.poll(() => page.getByTestId('gallery-time').textContent()).not.toBe(t0);
+    await page.getByTestId('gallery-pause').click(); // resume
+    await page.getByTestId('gallery-preview-walk').click();
+    await expect(page.locator('body')).toHaveAttribute('data-gallery-playing', 'preview:walk');
+    await expect(page.getByTestId('gallery-time')).toHaveAttribute('data-role', 'run');
+    await expect(page.locator('#scrub .exit')).toHaveCount(2); // the detected neutral times of Walking
+    await expect(page.getByTestId('gallery-stop-state')).toContainText('exitTimes: [');
+    await page.getByTestId('gallery-stop-now').click();
+    await expect(page.locator('body')).toHaveAttribute('data-gallery-playing', 'preview:stop');
+    await expect(page.getByTestId('gallery-time')).toHaveAttribute('data-role', 'idle', { timeout: 3_000 });
+    await page.screenshot({ path: '.superpowers/sdd/2026-12-04-m8-2-animation-fixes/screens/gallery-stop-preview.png' });
   });
 
   test('M8.1 locomotion: walks with the Walking clip, its tempo within the cap, no idle or walk flip while moving', async ({ page, isMobile }) => {
@@ -321,5 +345,178 @@ test.describe('Innae model', () => {
     expect(moving, 'the dash moved the hero').toBeDefined();
     expect(arc(moving!.target, preQ.shown), 'the dash heads away from her previous facing').toBeGreaterThan(MAX_FRAME_TURN / 2);
     expect(arc(moving!.shown, moving!.target), 'shown yaw already faces the dash on its first moved frame').toBeLessThan(DASH_SNAP_RAD);
+  });
+});
+
+/** M8.2: what the controller showed on one animation frame. */
+interface Frame {
+  t: number;
+  role?: string | null;
+  clip?: string | null;
+  timeScale?: number | null;
+  action?: string | null;
+  actionClip?: string | null;
+  actionTimeScale?: number | null;
+  x: number;
+  y: number;
+}
+/** Records every animation frame's controller state and position into `window.__frames`. */
+async function recordFrames(page: Page, id: string): Promise<void> {
+  await page.evaluate((unit) => {
+    const w = window as unknown as { __frames?: unknown[]; __debug?: { unitAnim(id: string): Record<string, unknown> | null; ownPosition(): { x: number; y: number } | null } };
+    const rec = (w.__frames = []);
+    const tick = (t: number): void => {
+      const a = w.__debug?.unitAnim(unit);
+      const p = w.__debug?.ownPosition();
+      if (a && p) rec.push({ t, role: a.role, clip: a.clip, timeScale: a.timeScale, action: a.action, actionClip: a.actionClip, actionTimeScale: a.actionTimeScale, x: p.x, y: p.y });
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, id);
+}
+const frames = (page: Page): Promise<Frame[]> => page.evaluate(() => ((window as unknown as { __frames?: unknown[] }).__frames ?? []).slice() as never);
+/** The action shown, in order, with consecutive repeats merged (a null stands for "no action"). */
+const actionRuns = (fs: Frame[]): { key: string | null; clip: string | null }[] => {
+  const out: { key: string | null; clip: string | null }[] = [];
+  for (const f of fs) {
+    const key = f.action ?? null;
+    if (out.length === 0 ? key !== null : out.at(-1)!.key !== key) out.push({ key, clip: f.actionClip ?? null });
+  }
+  return out;
+};
+
+/** Raises the team level to `level` with the debug level-up, skipping without debug mode. */
+async function levelTo(page: Page, level: number): Promise<void> {
+  await expect.poll(() => heroStats(page), { timeout: 5_000 }).not.toBeNull().catch(() => test.skip(true, SKIP_MSG));
+  for (let i = 0; i < 40; i++) {
+    if (((await heroStats(page))?.level ?? 0) >= level) return;
+    await debugSend(page, 'debug:grantLevel');
+    await page.waitForTimeout(120);
+  }
+  throw new Error(`could not reach team level ${level}`);
+}
+
+/** Presses an ability that needs no aim: its key on desktop, a tap on its button on mobile. */
+async function pressAbility(page: Page, isMobile: boolean, slot: 'E' | 'R'): Promise<void> {
+  if (isMobile) await page.getByTestId(`ability-${slot}`).tap();
+  else await page.keyboard.press(slot.toLowerCase());
+}
+const cooldownOf = async (page: Page, slot: string): Promise<number | undefined> => (await abilitySlots(page)).find((x) => x.slot === slot)?.cooldownFrac;
+
+test.describe('Innae M8.2 animation fixes', () => {
+  test('Q plays Charged_Spell_Cast over the whole dash and, after a prior far order, she stands at the dash end', async ({ page, isMobile }, info) => {
+    test.setTimeout(60_000);
+    await joinAndWait(page, `?sandbox=1&hero=${INNAE}`);
+    await waitSkinned(page, INNAE);
+    const id = await ownId(page);
+    await recordFrames(page, id);
+    const dir = await roomyDir(page);
+    if (!isMobile) {
+      // A far right-click order that she would otherwise keep walking after the dash (the same direction as the dash).
+      await walk(page, false, dir);
+      await expect.poll(async () => (await anim(page))?.role, { timeout: 5_000 }).toBe('run');
+    }
+    const pre = (await ownPosition(page))!;
+    const q = (await page.getByTestId('ability-Q').boundingBox())!;
+    const qc = { x: q.x + q.width / 2, y: q.y + q.height / 2 };
+    if (isMobile) {
+      await touch(page, qc, { x: qc.x + 60 * dir, y: qc.y });
+      await endTouch(page);
+    } else {
+      const aim = (await screenPos(page, pre.x + 5 * dir, pre.y))!;
+      await page.mouse.move(aim.x, aim.y);
+      await page.keyboard.press('q');
+    }
+    await expect.poll(() => cooldownOf(page, 'Q'), { timeout: 5_000, message: 'Q went on cooldown' }).toBeGreaterThan(0);
+    // The cast clip shows, then ends with the dash.
+    await expect.poll(async () => (await frames(page)).some((f) => f.action === 'cast.Q'), { timeout: 3_000 }).toBe(true);
+    await expect.poll(async () => (await frames(page)).at(-1)?.action ?? null, { timeout: 3_000 }).toBeNull();
+    const dashFrames = (await frames(page)).filter((f) => f.action === 'cast.Q');
+    expect(dashFrames.every((f) => f.actionClip === 'Charged_Spell_Cast'), 'cast.Q plays Charged_Spell_Cast').toBe(true);
+    const scale = Math.max(...dashFrames.map((f) => f.actionTimeScale ?? 0));
+    expect(scale, 'the whole clip is fitted into the short dash (a speed-up, not the clip at its own speed)').toBeGreaterThan(3);
+    // She stands at the dash end: no walk on to the old goal.
+    await page.waitForTimeout(300);
+    const end = (await ownPosition(page))!;
+    await page.waitForTimeout(1_000);
+    const later = (await ownPosition(page))!;
+    expect(Math.hypot(later.x - end.x, later.y - end.y), 'she stood still after the dash').toBeLessThan(0.1);
+    expect(Math.hypot(end.x - pre.x, end.y - pre.y), 'she dashed').toBeGreaterThan(1);
+    expect((await anim(page))?.role, 'idle after standing at the dash end').toBe('idle');
+    const lowest = Math.min(...dashFrames.map((f) => f.actionTimeScale ?? 0));
+    const spanS = (dashFrames.at(-1)!.t - dashFrames[0]!.t) / 1000;
+    console.log(`MEASURE ${info.project.name}: Q clip timeScale ${lowest.toFixed(2)} to ${scale.toFixed(2)} over ${spanS.toFixed(3)} s,${dashFrames.length} frames, dash ${Math.hypot(end.x - pre.x, end.y - pre.y).toFixed(2)} u, drawCalls ${await drawCalls(page)}`);
+  });
+
+  test('E plays no cast action; the next swing is attack.empowered (Charged_Slash), the following one a normal attack', async ({ page, isMobile }) => {
+    test.setTimeout(60_000);
+    await joinAndWait(page, `?sandbox=1&hero=${INNAE}`);
+    await waitSkinned(page, INNAE);
+    await recordFrames(page, await ownId(page));
+    const post = await spawnPost(page);
+    // E first (Flay lasts a few seconds), then engage the post: a post dies in a few swings, so the swing after E must be the first.
+    await pressAbility(page, isMobile, 'E');
+    await expect.poll(() => cooldownOf(page, 'E'), { timeout: 5_000, message: 'E went on cooldown' }).toBeGreaterThan(0);
+    const at = (await screenPos(page, post.x, post.y))!;
+    if (isMobile) await touch(page, at, null);
+    else await page.mouse.click(at.x, at.y, { button: 'right' });
+    // After the empowered swing, at least one normal swing.
+    await expect
+      .poll(
+        async () => {
+          const runs = actionRuns(await frames(page));
+          const i = runs.findIndex((r) => r.key === 'attack.empowered');
+          return i >= 0 && runs.slice(i + 1).some((r) => r.key === 'attack');
+        },
+        { timeout: 20_000, message: 'an empowered swing, then a normal one' },
+      )
+      .toBe(true)
+      .catch(async (e: unknown) => {
+        console.log(`E runs: ${JSON.stringify(actionRuns(await frames(page)))}`);
+        throw e;
+      });
+    const runs = actionRuns(await frames(page));
+    expect(runs.some((r) => r.key?.startsWith('cast') ?? false), 'E shows no cast action').toBe(false);
+    const empowered = runs.filter((r) => r.key === 'attack.empowered');
+    expect(empowered, 'exactly one empowered swing').toHaveLength(1);
+    expect(empowered[0]!.clip).toBe('Charged_Slash');
+  });
+
+  test('R plays Skill_01', async ({ page, isMobile }) => {
+    test.setTimeout(60_000);
+    await joinAndWait(page, `?sandbox=1&hero=${INNAE}`);
+    await waitSkinned(page, INNAE);
+    await recordFrames(page, await ownId(page));
+    await levelTo(page, 5);
+    await pressAbility(page, isMobile, 'R');
+    await expect.poll(() => cooldownOf(page, 'R'), { timeout: 5_000, message: 'R went on cooldown' }).toBeGreaterThan(0);
+    await expect.poll(async () => (await frames(page)).some((f) => f.action === 'cast.R'), { timeout: 3_000 }).toBe(true);
+    const r = (await frames(page)).filter((f) => f.action === 'cast.R');
+    expect(r.every((f) => f.actionClip === 'Skill_01'), 'cast.R plays Skill_01').toBe(true);
+  });
+
+  test('stopping: the walk stays at most half a cycle after she stops, then idle', async ({ page, isMobile }) => {
+    test.setTimeout(60_000);
+    await joinAndWait(page, `?sandbox=1&hero=${INNAE}`);
+    await waitSkinned(page, INNAE);
+    await recordFrames(page, await ownId(page));
+    const stop = await walk(page, isMobile, await roomyDir(page));
+    await expect.poll(async () => (await anim(page))?.clip, { timeout: 5_000 }).toBe(WALK_CLIP);
+    await page.waitForTimeout(600);
+    await stop();
+    await expect.poll(async () => (await anim(page))?.role, { timeout: 8_000 }).toBe('idle');
+    const fs = await frames(page);
+    // The last frame she moved (her own position, predicted), and the first idle frame after it.
+    let lastMoved = 0;
+    for (let i = 1; i < fs.length; i++) if (Math.hypot(fs[i]!.x - fs[i - 1]!.x, fs[i]!.y - fs[i - 1]!.y) > 1e-3) lastMoved = i;
+    const idle = fs.findIndex((f, i) => i > lastMoved && f.role === 'idle');
+    expect(idle, 'idle came after the walk').toBeGreaterThan(lastMoved);
+    const scale = fs[lastMoved]!.timeScale ?? 1;
+    const halfCycleS = WALK_CYCLE_S / 2 / Math.max(scale, HOLD_MIN_TIMESCALE);
+    const waitedS = (fs[idle]!.t - fs[lastMoved]!.t) / 1000;
+    console.log(`MEASURE stop wait: ${waitedS.toFixed(3)} s after the last moved frame (half cycle at timeScale ${scale.toFixed(2)} = ${halfCycleS.toFixed(3)} s)`);
+    expect(waitedS, 'walk held at most half a cycle (+ frame/prediction slack)').toBeLessThanOrEqual(halfCycleS + STOP_SLACK_S);
+    // While waiting she still plays the Walking clip, not a pop to another pose.
+    for (const f of fs.slice(lastMoved, idle)) expect(f.role === 'run' ? f.clip : WALK_CLIP).toBe(WALK_CLIP);
   });
 });

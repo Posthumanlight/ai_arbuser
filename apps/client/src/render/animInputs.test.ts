@@ -75,11 +75,24 @@ describe('AnimInputs', () => {
     const u = unit(c);
     expect(build(a, u, 10, 0, 0, false, 0.05).action).toBeNull();
     c.actionView = { action: ACTION_ATTACK, slot: 0, seq: 4, startTick: 10.5, hitTick: 17.5 };
-    expect(build(a, u, 11, 0, 0, false, 0.05).action).toEqual({ kind: 'attack', seq: 4, startTick: 10.5, hitTick: 17.5 });
+    expect(build(a, u, 11, 0, 0, false, 0.05).action).toEqual({ kind: 'attack', style: 'default', seq: 4, startTick: 10.5, hitTick: 17.5 });
     c.actionView = { action: ACTION_CAST, slot: 2, seq: 5, startTick: 20, hitTick: 20 };
     expect(build(a, u, 21, 0, 0, false, 0.05).action).toEqual({ kind: 'cast', slot: CASTABLE_SLOTS[2], seq: 5, startTick: 20, hitTick: 20 });
     c.actionView = undefined;
     expect(build(a, u, 22, 0, 0, false, 0.05).action).toBeNull();
+  });
+
+  it('maps ActionView.style through ATTACK_STYLES for attacks only (an unknown index is the plain attack)', () => {
+    const a = new AnimInputs();
+    const c = alive(100, { actionView: { action: ACTION_ATTACK, slot: 0, seq: 1, startTick: 1, hitTick: 5, style: 1 } });
+    const u = unit(c);
+    expect(build(a, u, 2, 0, 0, false, 0.05).action?.style).toBe('empowered');
+    c.actionView = { action: ACTION_ATTACK, slot: 0, seq: 2, startTick: 1, hitTick: 5, style: 0 };
+    expect(build(a, u, 2, 0, 0, false, 0.05).action?.style).toBe('default');
+    c.actionView = { action: ACTION_ATTACK, slot: 0, seq: 3, startTick: 1, hitTick: 5, style: 9 };
+    expect(build(a, u, 2, 0, 0, false, 0.05).action?.style).toBeUndefined();
+    c.actionView = { action: ACTION_CAST, slot: 2, seq: 4, startTick: 1, hitTick: 1, style: 1 };
+    expect(build(a, u, 2, 0, 0, false, 0.05).action?.style).toBeUndefined();
   });
 
   it('deadSinceTick: the frame the death is seen; already dead when first seen → far in the past; a revive resets it', () => {
@@ -132,6 +145,22 @@ describe('AnimInputs', () => {
     // A zero speed never divides by zero.
     c.dashView = { toX: 9, toY: 9, speed: 0, startTick: 70 };
     expect(build(a, u, 70, 5, 6, false, 0.05).dash!.durationTicks).toBe(0);
+  });
+
+  it('dash first seen mid-way keeps the whole-dash duration (elapsed ticks + remaining distance / speed); seen at the start is unchanged', () => {
+    const trueTicks = (12 / 12) * TICK_RATE; // (0,0) → (12,0) at 12 u/s
+    // Seen at its start tick, at the start pose.
+    const a1 = new AnimInputs();
+    const c1 = alive();
+    c1.dashView = { toX: 12, toY: 0, speed: 12, startTick: 100 };
+    expect(build(a1, unit(c1), 100, 0, 0, true, 0.05).dash!.durationTicks).toBeCloseTo(trueTicks, 9);
+    // Seen 10 ticks in (the DashView arrives about one RTT late), the pose already half-way along.
+    const a2 = new AnimInputs();
+    const c2 = alive();
+    c2.dashView = { toX: 12, toY: 0, speed: 12, startTick: 100 };
+    const d = build(a2, unit(c2), 110, 6, 0, true, 0.05).dash!;
+    expect(Math.abs(d.durationTicks - trueTicks)).toBeLessThanOrEqual(1);
+    expect(d.startTick).toBe(100);
   });
 
   it('forget drops the unit state (a re-added unit starts fresh)', () => {

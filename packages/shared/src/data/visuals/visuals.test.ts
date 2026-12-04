@@ -58,6 +58,13 @@ describe('registry visual rules', () => {
     expect(() => build([withClips(INNAE_VISUAL.clips, { 'cast.E': { clip: 'Skill_01', loop: false, fit: 'windup' } })])).toThrow(/cast\.E.*hitTime/);
   });
 
+  it('rejects an unknown action key, and an attack.<style> windup action without hitTime', () => {
+    expect(() => build([withClips(INNAE_VISUAL.clips, { 'attack.nope': { clip: 'X', loop: false } })])).toThrow(/attack\.nope.*unknown action key/);
+    expect(() => build([withClips(INNAE_VISUAL.clips, { 'cast.P': { clip: 'X', loop: false } })])).toThrow(/unknown action key/);
+    expect(() => build([withClips(INNAE_VISUAL.clips, { 'attack.empowered': { clip: 'X', loop: false, fit: 'windup' } })])).toThrow(/attack\.empowered.*hitTime/);
+    expect(() => build([withClips(INNAE_VISUAL.clips, { 'attack.empowered': { clip: 'X', loop: false, fit: 'windup', hitTime: 0.5 } })])).not.toThrow();
+  });
+
   it('rejects a range with start >= end (or a negative start)', () => {
     expect(() => build([withClips({ ...INNAE_VISUAL.clips, hit: { clip: 'G', loop: false, range: [1, 1] } })])).toThrow(/range/);
     expect(() => build([withClips({ ...INNAE_VISUAL.clips, hit: { clip: 'G', loop: false, range: [2, 1] } })])).toThrow(/range/);
@@ -72,6 +79,16 @@ describe('registry visual rules', () => {
 
   it('rejects a range on the death clip (the controller seeks the held pose and would judder)', () => {
     expect(() => build([withClips({ ...INNAE_VISUAL.clips, death: { ...INNAE_VISUAL.clips.death!, range: [0, 1] } })])).toThrow(/death.*range/);
+  });
+
+  it('exitTimes: loop clips only, finite, non-negative and strictly ascending', () => {
+    const run = INNAE_VISUAL.clips.run!;
+    expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...run, exitTimes: [0.2, 0.7] } })])).not.toThrow();
+    expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...run, exitTimes: [0.7, 0.2] } })])).toThrow(/exitTimes/);
+    expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...run, exitTimes: [0.2, 0.2] } })])).toThrow(/exitTimes/);
+    expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...run, exitTimes: [-0.1] } })])).toThrow(/exitTimes/);
+    expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...run, exitTimes: [Number.NaN] } })])).toThrow(/exitTimes/);
+    expect(() => build([withClips({ ...INNAE_VISUAL.clips, hit: { ...INNAE_VISUAL.clips.hit!, exitTimes: [0.2] } })])).toThrow(/exitTimes.*loop/);
   });
 
   it('rejects a maxTimeScale below 1', () => {

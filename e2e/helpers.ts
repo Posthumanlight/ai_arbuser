@@ -59,6 +59,9 @@ export interface UnitAnim {
   /** The base clip (by its GLB name) and its playback speed multiplier. */
   clip?: string | null;
   timeScale?: number | null;
+  /** The playing action's clip and tempo (M8.2). */
+  actionClip?: string | null;
+  actionTimeScale?: number | null;
 }
 
 /** A unit's drawn (smoothed) and target facing in radians, as `__debug.unitYaw` reports it (M8.1). */

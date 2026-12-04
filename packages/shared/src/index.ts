@@ -48,7 +48,7 @@ export { PROGRESSION, xpToNext } from './data/progression';
 export { StatService, type LevelSource, type ReadonlyStats, type StatBreakdown } from './sim/stats/statService';
 export { STAT_CLAMPS, type StatClamp } from './data/stats';
 export { evaluateScalar, SELF_RATIO_KEYS, type Scalar, type SelfRatioKey, type SelfState } from './data/scalar';
-export { EFFECT_BUDGET_PER_TICK, EFFECT_DEPTH_LIMIT, RESPAWN_SECONDS, type DamageType } from './data/combat';
+export { ATTACK_STYLES, attackStyleIndex, EFFECT_BUDGET_PER_TICK, EFFECT_DEPTH_LIMIT, RESPAWN_SECONDS, type AttackStyle, type DamageType } from './data/combat';
 export { ABILITY_DEFS } from './data/abilities';
 export { ARC_BOLT } from './data/abilities/arcBolt';
 export { ECONOMY } from './data/economy';
@@ -94,7 +94,7 @@ export { firstOnRay, type RayHit, type RayQuery } from './sim/targeting/firstOnR
 export { createWorldTargetEnv } from './sim/targeting/worldTargetEnv';
 export { isActive } from './sim/combat/life';
 export { ACTION_ATTACK, ACTION_CAST, ACTION_NONE, ActionView, clearAction, clearAttackAction, setAction, setAttackAction, type ActionKind, type ActionViewData } from './sim/combat/actionView';
-export { AttackState, AutoAttack, type AttackStateData } from './sim/combat/autoAttack';
+export { AttackState, AutoAttack, OrderView, type AttackStateData } from './sim/combat/autoAttack';
 export { Projectile, ProjectileView, type ProjectileData } from './sim/combat/projectile';
 export { despawnUnit } from './sim/spawn/despawnUnit';
 export type {

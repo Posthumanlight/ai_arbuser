@@ -67,6 +67,46 @@ const swing = (attackSpeed: number, seq = 0) => {
   return { kind: 'attack' as const, seq, startTick: 100, hitTick: 100 + windupTicks };
 };
 
+describe('decide: attack styles and the shipped Innae clip map', () => {
+  const innae = visualDef('c1_innae');
+  if (innae?.kind !== 'skinned') throw new Error('c1_innae must be skinned');
+  const D: ReadonlyMap<string, number> = new Map([...DURATIONS, ['Right_Hand_Sword_Slash', 1.5], ['Left_Hook_from_Guard', 1], ['Charged_Slash', 2.2], ['Charged_Spell_Cast', 2.2], ['Skill_01', 2], ['Idle_11', 2], ['Walking', 1], ['falling_down', 2], ['Left_Slash', 3.17], ['Gunshot_Reaction', 3]]);
+  const hit = innae.actions['attack.empowered']!.hitTime!;
+
+  it('empowered picks attack.empowered, Charged_Slash fitted so the strike lands on hitTick (attack speeds 0.85 and 3)', () => {
+    for (const as of [0.85, 3]) {
+      const a = { ...swing(as), style: 'empowered' as const };
+      const d = decide(innae, D, base({ action: a }));
+      expect(d.action).toMatchObject({ key: 'attack.empowered', clip: 'Charged_Slash' });
+      const windup = (a.hitTick - a.startTick) / TICK_RATE;
+      expect(d.action!.timeScale).toBeCloseTo(hit / windup, 9);
+      // At hitTick the clip is at hitTime.
+      const atHit = decide(innae, D, base({ action: a, nowTick: a.hitTick - 1e-6 }));
+      expect(atHit.action!.time).toBeCloseTo(hit, 3);
+    }
+  });
+
+  it('default (or no style) plays the plain attack; an unmapped style falls back to it', () => {
+    expect(decide(DEF, DURATIONS, base({ action: { ...swing(1), style: 'default' } })).action?.key).toBe('attack');
+    expect(decide(DEF, DURATIONS, base({ action: swing(1) })).action?.key).toBe('attack');
+    expect(decide(DEF, DURATIONS, base({ action: { ...swing(1), style: 'empowered' } })).action?.key).toBe('attack'); // DEF maps no attack.empowered
+  });
+
+  it('the style clip honours the attack variants rule: styled clip is its own single clip', () => {
+    const d = decide(innae, D, base({ action: { ...swing(1, 3), style: 'empowered' } }));
+    expect(d.action?.clip).toBe('Charged_Slash');
+  });
+
+  it('Innae cast E has no action; Q is Charged_Spell_Cast fitted to the dash; R is Skill_01', () => {
+    const cast = (slot: 'Q' | 'E' | 'R') => ({ kind: 'cast' as const, slot, seq: 1, startTick: 100, hitTick: 100 });
+    expect(decide(innae, D, base({ action: cast('E') })).action).toBeNull();
+    const q = decide(innae, D, base({ action: cast('Q'), dash: { startTick: 100, durationTicks: 11 } }));
+    expect(q.action).toMatchObject({ key: 'cast.Q', clip: 'Charged_Spell_Cast' });
+    expect(q.action!.timeScale).toBeCloseTo(2.2 / (11 / TICK_RATE), 9);
+    expect(decide(innae, D, base({ action: cast('R') })).action).toMatchObject({ key: 'cast.R', clip: 'Skill_01' });
+  });
+});
+
 describe('decide: priority', () => {
   it('dead shows death whatever the action, the dash or the speed', () => {
     const d = decide(DEF, DURATIONS, base({ dead: true, speed: 4, action: swing(1), dash: { startTick: 99, durationTicks: 10 }, hurt: true }));
@@ -274,11 +314,13 @@ describe('decide: shipped data', () => {
       for (const v of m.variants ?? []) names.add(v);
     }
     const durations = new Map([...names].map((n) => [n, 2] as const));
-    for (const slot of ['Q', 'W', 'E', 'R'] as const) {
+    // E (Flay) has no cast clip: it shows as the empowered auto-attack instead.
+    for (const slot of ['Q', 'W', 'R'] as const) {
       const action = { kind: 'cast' as const, slot, seq: 0, startTick: 100, hitTick: 100 };
       const dash = slot === 'Q' ? { startTick: 102, durationTicks: 6 } : null;
       expect(decide(innae, durations, base({ action, dash })).action?.key, slot).toBe(`cast.${slot}`);
     }
+    expect(decide(innae, durations, base({ action: { ...swing(0.85), style: 'empowered' as const } })).action?.key).toBe('attack.empowered');
     expect(decide(innae, durations, base({ action: swing(0.85) })).action?.key).toBe('attack');
   });
 });

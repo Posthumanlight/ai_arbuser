@@ -9,6 +9,7 @@ import { TeamWave } from '../match/teamWave';
 import { Score, TeamScore } from '../match/score';
 import { CcFlags } from '../status/ccFlags';
 import { ActionView } from '../combat/actionView';
+import { OrderView } from '../combat/autoAttack';
 import { DashView } from '../movement/forcedMotion';
 import { Collider, Dead, Facing, Health, HeroResource, Owner, Position, Team, UnitKind, UnitStats, Visual, Zone } from './core';
 
@@ -33,6 +34,7 @@ export const SYNCED_COMPONENTS: readonly ComponentType<object>[] = [
   Dead,
   CcFlags,
   DashView,
+  OrderView,
   ActionView,
   AbilityCooldowns,
   ProjectileView,

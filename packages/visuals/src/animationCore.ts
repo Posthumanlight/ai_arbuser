@@ -1,4 +1,4 @@
-import { TICK_RATE, type ActionKey, type CastableSlot, type ClipMeta, type ClipRole, type SkinnedVisual } from '@arena/shared';
+import { TICK_RATE, type ActionKey, type AttackStyle, type CastableSlot, type ClipMeta, type ClipRole, type SkinnedVisual } from '@arena/shared';
 
 /** Crossfade between any two clips (rendering-animation.md, *draft*). */
 export const CROSSFADE_SECONDS = 0.1;
@@ -22,6 +22,8 @@ export interface AnimInput {
   readonly action: {
     readonly kind: 'attack' | 'cast';
     readonly slot?: CastableSlot;
+    /** Attacks only: the swing's style (`ActionView.style` through `ATTACK_STYLES`); absent = `default`. */
+    readonly style?: AttackStyle;
     readonly seq: number;
     readonly startTick: number;
     readonly hitTick: number;
@@ -122,7 +124,7 @@ export function groundTimeScale(role: ClipRole, meta: ClipMeta, speed: number): 
 function activeAction(def: SkinnedVisual, durations: ReadonlyMap<string, number>, input: AnimInput, moving: boolean): AnimDecision['action'] {
   const a = input.action;
   if (!a) return null;
-  const found = actionMeta(def, a.kind, a.slot);
+  const found = actionMeta(def, a.kind, a.slot, a.style);
   if (!found) return null;
   const { key, meta } = found;
   const variants = meta.variants && meta.variants.length > 0 ? meta.variants : [meta.clip];
@@ -152,9 +154,16 @@ function activeAction(def: SkinnedVisual, durations: ReadonlyMap<string, number>
   return { key, seq: a.seq, clip, time: span[0] + elapsed * timeScale, timeScale, layer };
 }
 
-/** The action clip for an attack (an `attack` action, else the attack role) or a cast (its slot's, else `cast`). */
-function actionMeta(def: SkinnedVisual, kind: 'attack' | 'cast', slot: CastableSlot | undefined): { key: ActionKey; meta: ClipMeta } | null {
+/**
+ * The action clip for an attack (its style's `attack.<style>`, else the `attack` action, else the attack role) or a
+ * cast (its slot's, else `cast`).
+ */
+function actionMeta(def: SkinnedVisual, kind: 'attack' | 'cast', slot: CastableSlot | undefined, style: AttackStyle | undefined): { key: ActionKey; meta: ClipMeta } | null {
   if (kind === 'attack') {
+    if (style && style !== 'default') {
+      const styled = def.actions[`attack.${style}`];
+      if (styled) return { key: `attack.${style}`, meta: styled };
+    }
     const meta = def.actions.attack ?? def.clips.attack;
     return meta ? { key: 'attack', meta } : null;
   }

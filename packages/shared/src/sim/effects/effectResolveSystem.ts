@@ -5,7 +5,7 @@ import type { SimContext, System } from '../context';
 import { isActive } from '../combat/life';
 import { selectTargets } from '../targeting/selectTargets';
 import { spawnProjectile } from '../combat/projectile';
-import { AttackState, resetAttack } from '../combat/autoAttack';
+import { AttackState, dropOrders, resetAttack } from '../combat/autoAttack';
 import { reduceSlotCooldown } from '../abilities/cooldowns';
 import { startDash } from '../movement/forcedMotion';
 import { secondsToTicks } from '../phases';
@@ -68,7 +68,7 @@ export function createEffectResolveSystem(): System {
       if (s) resetAttack(s, current!.tick);
     },
     dash(ctx, def) {
-      startDash(world, ctx, def, scalarIn(ctx, def.range), current!.tick);
+      if (startDash(world, ctx, def, scalarIn(ctx, def.range), current!.tick) && def.cancelOrders) dropOrders(world, ctx.source, current!.tick);
     },
     enqueue(def: EffectDef, ctx: EffectContext) {
       current!.services.effects.enqueue(def, ctx);

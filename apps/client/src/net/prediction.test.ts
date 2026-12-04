@@ -7,10 +7,12 @@ import {
   UNIT_DEFS,
   UnitStats,
   Dead,
+  Motion,
   CHASER_UNIT,
   CcFlags,
   DashView,
   INNAE_UNIT,
+  OrderView,
   STATUS_DEFS,
   type AbilitySlot,
   type StatusDef,
@@ -127,7 +129,7 @@ function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: re
   const toServer: { at: number; frame: MoveInputLike }[] = [];
   type DashWire = { toX: number; toY: number; speed: number; startTick: number };
   type CcWire = { targetable: boolean; phasing: boolean };
-  const toClient: { at: number; ack: number; tick: number; x: number; y: number; moveSpeed: number; dead: number | null; dash: DashWire | null; cc: CcWire | null; others: [string, number, number, CcWire | null][] }[] = [];
+  const toClient: { dropped: number | null; at: number; ack: number; tick: number; x: number; y: number; moveSpeed: number; dead: number | null; dash: DashWire | null; cc: CcWire | null; others: [string, number, number, CcWire | null][] }[] = [];
   /** Message commands (casts) that reached the server; they join the next tick's inbox after the movement frame, like MatchRoom. */
   const commands: Intent[] = [];
   /** Other units mirrored like the real client does (latest server positions). */
@@ -177,9 +179,10 @@ function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: re
     const dash = dv ? { toX: Math.fround(dv.toX), toY: Math.fround(dv.toY), speed: Math.fround(dv.speed), startTick: dv.startTick } : null;
     const ownCc = sim.world.get(unit, CcFlags);
     const cc = ownCc ? { targetable: ownCc.targetable, phasing: ownCc.phasing } : null;
-    toClient.push({ at: now + ONE_WAY_MS, ack: consumed, tick: sim.tick, x: pos().x, y: pos().y, moveSpeed: speed(), dead: sim.world.get(unit, Dead)?.respawnAt ?? null, dash, cc, others: snap });
+    toClient.push({ dropped: sim.world.get(unit, OrderView)?.droppedAt ?? null, at: now + ONE_WAY_MS, ack: consumed, tick: sim.tick, x: pos().x, y: pos().y, moveSpeed: speed(), dead: sim.world.get(unit, Dead)?.respawnAt ?? null, dash, cc, others: snap });
   };
 
+  let withheld = false; // patches queue up while true and arrive as one burst after
   let nextFrame = FRAME_MS;
   let framesRun = 0;
   const pendingCasts: (() => void)[] = [];
@@ -187,12 +190,13 @@ function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: re
     now += 1;
     for (const d of pendingCasts.splice(0)) d();
     while (toServer.length > 0 && toServer[0]!.at <= now) queue.push(toServer.shift()!.frame);
-    while (toClient.length > 0 && toClient[0]!.at <= now) {
+    while (!withheld && toClient.length > 0 && toClient[0]!.at <= now) {
       const p = toClient.shift()!;
       mirror.setComponent(id, 'position', { x: quantize(p.x), y: quantize(p.y) });
       if (withStats) mirror.setComponent(id, 'unitStats', { moveSpeed: Math.fround(p.moveSpeed) });
       if (p.dead !== null) mirror.setComponent(id, 'dead', { respawnAt: p.dead });
       else mirror.clearComponent(id, 'dead');
+      if (p.dropped !== null) mirror.setComponent(id, 'orderView', { droppedAt: p.dropped });
       if (p.dash) mirror.setComponent(id, 'dashView', p.dash);
       else mirror.clearComponent(id, 'dashView');
       if (p.cc) mirror.setComponent(id, 'ccFlags', p.cc); // the own hero's flags too (a dashing hero phases), as the real sync
@@ -259,7 +263,7 @@ function harness(o: { stats?: boolean; units?: readonly UnitDef[]; statuses?: re
     };
     pendingCasts.push(deliver);
   };
-  return { sim, unit, spawnEnemy, kill, prediction, input, run, frames, pose, server, castOnServer, now: () => now, collapses: () => collapses, nudgeServer: (dx: number, dy: number) => ((pos().x += dx), (pos().y += dy)) };
+  return { sim, unit, withhold: (v: boolean) => (withheld = v), spawnEnemy, kill, prediction, input, run, frames, pose, server, castOnServer, now: () => now, collapses: () => collapses, nudgeServer: (dx: number, dy: number) => ((pos().x += dx), (pos().y += dy)) };
 }
 
 const dist = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
@@ -556,6 +560,59 @@ describe('Prediction follows a synced dash (M7 DashView)', () => {
     const serverAt = tr.find((f) => dist(f.server, end) <= 0.05)!.t;
     const poseAt = tr.find((f) => dist(f.pose, end) <= 0.05)!.t;
     expect(poseAt).toBeLessThan(serverAt + ONE_WAY_MS);
+  });
+
+  it('Q cancels a prior far move order: the predicted hero stops at the dash end and never walks toward the old destination', () => {
+    const h = harness({ hero: INNAE_UNIT });
+    h.run(500);
+    h.prediction.sender.click(4, 14); // a far walk (+y)
+    h.run(400);
+    const start = h.server();
+    h.castOnServer('Q', start.x - 6, start.y);
+    const tr = trace(h, 1500);
+    const end = h.server();
+    expect(dist(end, start)).toBeGreaterThan(3); // it dashed
+    expect(h.sim.world.getOrThrow(h.unit, Motion).goal).toBeNull(); // and stands
+    const poseAt = tr.findIndex((f) => dist(f.pose, end) <= 0.05);
+    expect(poseAt).toBeGreaterThanOrEqual(0);
+    // From the frame the predicted hero lands, no frame moves toward the old destination (+y), no correction > 0.05.
+    for (const f of tr.slice(poseAt)) expect(dist(f.pose, end)).toBeLessThanOrEqual(0.05);
+    expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.05);
+  });
+
+  it('patches withheld for the whole dash, then a burst: the predicted hero stands at the dash end with no lasting offset or drift', () => {
+    const h = harness({ hero: INNAE_UNIT });
+    h.run(500);
+    h.prediction.sender.click(4, 14); // a far walk (+y)
+    h.run(400);
+    const start = h.server();
+    h.castOnServer('Q', start.x - 6, start.y);
+    h.withhold(true);
+    h.run(1200); // cast, dash and its end all happen on the server; the client hears nothing
+    h.withhold(false);
+    h.run(600); // the burst arrives and is reconciled
+    const end = h.server();
+    expect(dist(end, start)).toBeGreaterThan(3);
+    expect(dist(h.pose(), end)).toBeLessThanOrEqual(0.05);
+    const tr = trace(h, 1000); // no further drift toward the old destination
+    for (const f of tr) expect(dist(f.pose, end)).toBeLessThanOrEqual(0.05);
+  });
+
+  it('a move order given during the Q dash survives in the prediction, runs after the dash and converges (<= 0.05)', () => {
+    const h = harness({ hero: INNAE_UNIT });
+    h.run(500);
+    h.prediction.sender.click(4, 14);
+    h.run(400);
+    const start = h.server();
+    h.castOnServer('Q', start.x - 6, start.y);
+    h.run(180); // the cast has reached the server and the dash is under way
+    h.prediction.sender.click(start.x - 6, start.y - 6); // during the dash
+    const walked = trace(h, 3000);
+    // The predicted hero really walks the order (mid-path), alongside the server.
+    const dashEnd = { x: start.x - 6, y: start.y };
+    expect(walked.some((f) => f.pose.y < dashEnd.y - 2 && f.pose.y > dashEnd.y - 4 && dist(f.pose, f.server) < 1.5)).toBe(true);
+    expect(dist(h.server(), { x: start.x - 6, y: start.y - 6 })).toBeLessThan(0.2);
+    expect(dist(h.pose(), h.server())).toBeLessThanOrEqual(0.05);
   });
 
   it('a dash stopped short by static geometry (the zone edge) is predicted to the same stop', () => {

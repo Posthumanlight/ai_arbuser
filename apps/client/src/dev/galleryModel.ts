@@ -83,3 +83,21 @@ export function advanceWindow(time: number, dt: number, timeScale: number, windo
 export function crossedHit(before: number, unwrapped: number, hitTime: number | undefined): boolean {
   return hitTime !== undefined && before < hitTime && unwrapped >= hitTime;
 }
+
+/** One frame of the dev gallery's pause/step controls (seconds of clip time). */
+export const GALLERY_STEP_SECONDS = 1 / 60;
+
+/** `time + delta` (either sign) inside a window: a loop wraps around it, a one-shot clamps at its ends. */
+export function stepWindow(time: number, delta: number, window: readonly [number, number], loop: boolean): number {
+  const [start, end] = window;
+  const t = time + delta;
+  if (!loop) return Math.min(Math.max(t, start), end);
+  const span = Math.max(end - start, 1e-3);
+  return start + ((((t - start) % span) + span) % span);
+}
+
+/** The neutral times to mark on a clip's timeline: those detected from the feet, and the data ones when set (both only inside the clip). */
+export function exitMarks(detected: readonly number[], data: readonly number[] | undefined, duration: number): { detected: number[]; data: number[] } {
+  const inside = (ts: readonly number[]): number[] => ts.filter((t) => t >= 0 && t <= duration);
+  return { detected: inside(detected), data: inside(data ?? []) };
+}

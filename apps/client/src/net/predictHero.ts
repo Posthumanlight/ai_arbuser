@@ -46,6 +46,10 @@ export interface HeroControl extends MoveFrameTrack, ProgressTrack {
   attackTarget: number;
   /** The point goal is an attack-move: hold while an enemy is within attack range (the server stops to fight). */
   attackMoving: boolean;
+  /** Server tick of the frame that set the current goal (a goal-changing order); tells orders before a dash from ones after it. */
+  orderTick: number;
+  /** The latest synced `orderView.droppedAt` this hero has applied (input-derived, so it is snapshotted per seq). */
+  droppedSeen: number;
 }
 
 /** The predicted own hero (the SimReconciler world): pose + control + dash tracking + the unit's static facts. */
@@ -65,7 +69,7 @@ export interface PredictedHero extends HeroControl, DashTrack {
 }
 
 export function createHeroControl(): HeroControl {
-  return { stickHeld: false, lastClickSeq: 0, lastDist: Infinity, stuckTicks: 0, goal: 'none', dirX: 0, dirY: 0, goalX: 0, goalY: 0, path: NO_POINTS, pathIndex: 0, attackTarget: -1, attackMoving: false };
+  return { stickHeld: false, lastClickSeq: 0, lastDist: Infinity, stuckTicks: 0, goal: 'none', dirX: 0, dirY: 0, goalX: 0, goalY: 0, path: NO_POINTS, pathIndex: 0, attackTarget: -1, attackMoving: false, orderTick: -1, droppedSeen: 0 };
 }
 
 export function createPredictedHero(): PredictedHero {
@@ -86,6 +90,8 @@ export function copyHeroControl(from: HeroControl, to: HeroControl): void {
   to.pathIndex = from.pathIndex;
   to.attackTarget = from.attackTarget;
   to.attackMoving = from.attackMoving;
+  to.orderTick = from.orderTick;
+  to.droppedSeen = from.droppedSeen;
 }
 
 /** Where a mirrored unit is (latest server position) and its body radius; false when unknown. */
@@ -140,7 +146,7 @@ export class HeroStepper {
    * One step. `dash` is the own hero's synced dash (null: none) and `serverTick` the server tick this
    * input frame is simulated in, which places the step relative to the dash's `startTick`.
    */
-  step(h: PredictedHero, frame: MoveInputLike, dt: number, ctx: StepMemo, dash: DashViewData | null = null, serverTick = 0): void {
+  step(h: PredictedHero, frame: MoveInputLike, dt: number, ctx: StepMemo, dash: DashViewData | null = null, serverTick = 0, ordersDroppedAt = 0): void {
     if (h.dead) {
       // The server drops a dead hero's commands and cleared its goal (DeathSystem): read frames to stay in
       // step (clickSeq), but keep no goal, so nothing resumes after respawn.
@@ -151,7 +157,8 @@ export class HeroStepper {
       h.path = NO_POINTS;
       return;
     }
-    this.applyFrame(h, frame, ctx);
+    this.applyOrderDrop(h, ordersDroppedAt, serverTick);
+    this.applyFrame(h, frame, ctx, serverTick);
     // A dash suspends steering (the goal is kept) and moves the hero itself, as the server's ForcedMotionSystem.
     const d = predictDashTick(h, dash, serverTick, dt, this.env);
     if (d === 'hold' || d === 'dash') return;
@@ -227,8 +234,27 @@ export class HeroStepper {
     else h.path = path;
   }
 
+  /**
+   * The server's `dropOrders` (synced as `orderView.droppedAt`, durable, so it needs no dash to be visible):
+   * the orders of frames up to tick `droppedAt` were dropped, the frames after it keep theirs. Applied once per
+   * new value, before the first frame stepped past that tick, and only to a goal whose order (`orderTick`) is
+   * at or before it. `droppedSeen` is part of the restored control, so a replay re-runs it.
+   */
+  private applyOrderDrop(h: PredictedHero, droppedAt: number, serverTick: number): void {
+    if (droppedAt <= h.droppedSeen || serverTick <= droppedAt) return;
+    h.droppedSeen = droppedAt;
+    if (h.orderTick > droppedAt) return; // an order given after the cast stands
+    h.goal = 'none';
+    h.attackTarget = -1;
+    h.attackMoving = false;
+    h.path = NO_POINTS;
+    h.pathIndex = 0;
+    h.lastDist = Infinity;
+    h.stuckTicks = 0;
+  }
+
   /** The server's intent ingest for one frame. */
-  private applyFrame(h: PredictedHero, frame: MoveInputLike, ctx: StepMemo): void {
+  private applyFrame(h: PredictedHero, frame: MoveInputLike, ctx: StepMemo, serverTick: number): void {
     const action = readMoveFrame(frame, h);
     if (action === 'none') return;
     if (h.dead) {
@@ -245,9 +271,11 @@ export class HeroStepper {
       h.pathIndex = 0;
       h.goal = 'attack';
       h.attackTarget = frame.target;
+      h.orderTick = serverTick;
       return;
     }
     if ((action === 'moveTo' || action === 'attackMove') && !moveTarget(frame.tx, frame.ty, h.radius, this.env.zoneShape(h.zone), this.goal)) return; // ignored, as on the server
+    h.orderTick = serverTick;
     h.path = NO_POINTS;
     h.pathIndex = 0;
     if (action === 'stop') {

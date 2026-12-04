@@ -1,4 +1,5 @@
 import type { AbilitySlot } from '../../sim/abilities/types';
+import type { AttackStyle } from '../combat';
 import type { SkeletonFamily } from './families';
 
 /** A hero slot that can be cast (every ability slot but the passive P). */
@@ -7,8 +8,11 @@ export type CastableSlot = Exclude<AbilitySlot, 'P'>;
 /** The state clips an animation controller picks from sim state (ADR 0012). */
 export type ClipRole = 'idle' | 'run' | 'walk' | 'attack' | 'hit' | 'death' | 'victory' | 'stun' | 'spawn';
 
-/** The action clips an ability or attack event can ask for: the basic attack, a generic cast, or one slot's cast. */
-export type ActionKey = 'attack' | 'cast' | `cast.${CastableSlot}`;
+/**
+ * The action clips an ability or attack event can ask for: the basic attack, one attack style's swing
+ * (`attack.<style>`, falls back to `attack`), a generic cast, or one slot's cast.
+ */
+export type ActionKey = 'attack' | `attack.${AttackStyle}` | 'cast' | `cast.${CastableSlot}`;
 
 /** How a clip is played; every time is in seconds of the source clip. All values are data (balance of the look). */
 export interface ClipMeta {
@@ -35,6 +39,12 @@ export interface ClipMeta {
   readonly speed?: number;
   /** Locomotion roles only: cap on the `speed / clip speed` time scale (>= 1), so a fast unit never plays a blur. */
   readonly maxTimeScale?: number;
+  /**
+   * Loop clips only: seconds of the source clip where the pose is neutral (legs passing). A stopping unit keeps playing
+   * the clip to the next of these (at most half a cycle) before crossfading to idle. Omitted: detected from the feet.
+   * Ascending, each inside the clip (checked by the asset pipeline, which knows the length).
+   */
+  readonly exitTimes?: readonly number[];
   /** Alternative clips cycled per use (basic attacks); `clip` is the first. */
   readonly variants?: readonly string[];
   /** `hitTime` per variant clip name, for variants whose blow lands at another second than `hitTime`. */

@@ -1,6 +1,7 @@
 import { Box3, Group, Mesh, MeshLambertMaterial, SkinnedMesh, Texture, type AnimationClip, type Material, type Object3D } from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { SKELETON_FAMILIES, type ClipMeta, type SkinnedVisual } from '@arena/shared';
+import { findNeutralTimes } from './neutralTimes';
 import { upperBodyClip } from './upperBody';
 
 /** What a loaded GLB gives (GLTFLoader's `{ scene, animations }`). */
@@ -26,6 +27,12 @@ export interface UnitModelTemplate {
   /** Upper-body copies (`upperBodyClip`) of every action clip (attack variants, casts) not marked `layer: 'full'`, by source name. */
   readonly upperClips: ReadonlyMap<string, AnimationClip>;
   readonly clipDurations: ReadonlyMap<string, number>;
+  /**
+   * The neutral moments (seconds of the source clip, ascending) a stopping unit's looping clip may hand over to idle
+   * at: the data `ClipMeta.exitTimes` of the clip when given, else detected once from the feet
+   * (`findNeutralTimes`) on first use, else empty (no feet, or no gait).
+   */
+  exitTimes(clip: string): readonly number[];
   /** Bind-pose height in world units (`def.scale` applied), for bars and VFX anchors. */
   readonly height: number;
 }
@@ -107,6 +114,20 @@ export function buildTemplate(def: SkinnedVisual, gltf: GltfLike): UnitModelTemp
   const box = new Box3().setFromObject(mesh);
   const height = box.isEmpty() ? 0 : (box.max.y - box.min.y) * def.scale;
 
+  const feet = SKELETON_FAMILIES[def.family].feet;
+  const detected = new Map<string, readonly number[]>();
+  const exitTimes = (name: string): readonly number[] => {
+    const data = Object.values(def.clips).find((m) => m.clip === name && m.exitTimes !== undefined)?.exitTimes;
+    if (data) return data;
+    let times = detected.get(name);
+    if (!times) {
+      const clip = clips.get(name);
+      times = clip ? findNeutralTimes(scene, clip, feet) : [];
+      detected.set(name, times);
+    }
+    return times;
+  };
+
   return {
     id: def.id,
     def,
@@ -116,6 +137,7 @@ export function buildTemplate(def: SkinnedVisual, gltf: GltfLike): UnitModelTemp
     clips,
     upperClips,
     clipDurations: new Map(gltf.animations.map((c) => [c.name, c.duration] as const)),
+    exitTimes,
     height,
   };
 }

@@ -11,6 +11,7 @@ import {
   SkinnedMesh,
   Texture,
   Uint16BufferAttribute,
+  VectorKeyframeTrack,
 } from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SkinnedVisual } from '@arena/shared';
@@ -90,6 +91,55 @@ describe('buildTemplate', () => {
 
   it('rejects a GLB without a skinned mesh', () => {
     expect(() => buildTemplate(DEF, { scene: new Group(), animations: [] })).toThrow(/skinned mesh/);
+  });
+});
+
+/** The fixture rig with two foot bones swinging in anti-phase along z (feet pass at 0 and half the period) as a 'Walk' clip. */
+function walkingGltf(): GltfLike {
+  const g = gltf();
+  const hips = g.scene.getObjectByName('Hips')!;
+  for (const n of ['LeftFoot', 'RightFoot']) {
+    const b = new Bone();
+    b.name = n;
+    hips.add(b);
+  }
+  const track = (n: string, phase: number) => {
+    const times = Array.from({ length: 25 }, (_, i) => (i / 24) * 1.2);
+    return new VectorKeyframeTrack(`${n}.position`, times, times.flatMap((t) => [0, 0.05, 0.3 * Math.sin(2 * Math.PI * (t / 1.2 + phase))]));
+  };
+  return { scene: g.scene, animations: [...g.animations, new AnimationClip('Walk', 1.2, [track('LeftFoot', 0), track('RightFoot', 0.5)])] };
+}
+
+const WALK_DEF: SkinnedVisual = { ...DEF, clips: { idle: { clip: 'Idle', loop: true }, run: { clip: 'Walk', loop: true } } };
+
+describe('template.exitTimes', () => {
+  it('detects the neutral times from the feet, once per template', () => {
+    const t = buildTemplate(WALK_DEF, walkingGltf());
+    const times = t.exitTimes('Walk');
+    expect(times).toHaveLength(2);
+    expect(Math.abs(times[0]!)).toBeLessThan(0.03);
+    expect(Math.abs(times[1]! - 0.6)).toBeLessThan(0.03);
+    expect(t.exitTimes('Walk')).toBe(times);
+  });
+
+  it('data exitTimes override detection', () => {
+    const def: SkinnedVisual = { ...WALK_DEF, clips: { ...WALK_DEF.clips, run: { clip: 'Walk', loop: true, exitTimes: [0.2, 0.9] } } };
+    expect(buildTemplate(def, walkingGltf()).exitTimes('Walk')).toEqual([0.2, 0.9]);
+  });
+
+  it('a visual with data exitTimes but no feet uses them without throwing; without data and feet it is empty', () => {
+    const def: SkinnedVisual = { ...DEF, clips: { idle: { clip: 'Idle', loop: true, exitTimes: [0.5] } } };
+    const t = buildTemplate(def, gltf());
+    expect(t.exitTimes('Idle')).toEqual([0.5]);
+    expect(buildTemplate(DEF, gltf()).exitTimes('Idle')).toEqual([]);
+    expect(buildTemplate(DEF, gltf()).exitTimes('Nope')).toEqual([]);
+  });
+
+  it('detection leaves the template pose untouched', () => {
+    const t = buildTemplate(WALK_DEF, walkingGltf());
+    const before = t.scene.getObjectByName('LeftFoot')!.position.clone();
+    t.exitTimes('Walk');
+    expect(t.scene.getObjectByName('LeftFoot')!.position.equals(before)).toBe(true);
   });
 });
 

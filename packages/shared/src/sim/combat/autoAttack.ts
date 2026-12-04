@@ -12,6 +12,8 @@ import { selectTargets, type TargetQuery } from '../targeting/selectTargets';
 import type { ZoneId } from '../../data/maps/types';
 import type { TargetFilter } from '../targeting/types';
 import { isActive } from './life';
+import { attackStyleIndex } from '../../data/combat';
+import { Statuses } from '../status/statuses';
 import { clearAttackAction, setAttackAction } from './actionView';
 
 /** From the unit def (`attack`): melee only in M4. */
@@ -29,6 +31,8 @@ export interface AttackStateData {
   phaseEndsAt: number;
   /** Fractional tick the current swing started at. */
   swingStart: number;
+  /** `ATTACK_STYLES` index the current swing's view shows (set at swing start, updated when the style changes mid-windup). */
+  swingStyle: number;
   /** Fractional tick the next swing may start (end of the last recovery): carries sub-tick time between attacks. */
   readyAt: number;
   /** Attack-move destination; engagements interrupt the walk, which resumes when the target is gone. */
@@ -37,8 +41,22 @@ export interface AttackStateData {
 
 export const AttackState = defineComponent<AttackStateData>('attackState');
 
+/**
+ * The `ATTACK_STYLES` index of the swing `e` starts now: the first held status, in application order (the
+ * unit's `Statuses.list` order, deterministic), whose def declares an `attackStyle`; 0 (`default`) when none.
+ */
+export function attackStyleOf(world: World, ctx: SimContext, e: EntityId): number {
+  const list = world.get(e, Statuses)?.list;
+  if (!list) return 0;
+  for (const inst of list) {
+    const style = ctx.data.status(inst.statusId).attackStyle;
+    if (style !== undefined) return attackStyleIndex(style);
+  }
+  return 0;
+}
+
 export function createAttackState(): AttackStateData {
-  return { target: null, chase: false, auto: false, phase: 'idle', phaseEndsAt: 0, swingStart: 0, readyAt: 0, moveTo: null };
+  return { target: null, chase: false, auto: false, phase: 'idle', phaseEndsAt: 0, swingStart: 0, swingStyle: 0, readyAt: 0, moveTo: null };
 }
 
 /** A move/stop order (or death): drop the target and any attack-move; a windup is cancelled, recovery is not. */
@@ -51,6 +69,26 @@ export function cancelAttack(world: World, e: EntityId, s: AttackStateData): voi
     s.phase = 'idle';
     clearAttackAction(world, e);
   }
+}
+
+/**
+ * Synced to clients (the own hero's predictor reads it): `droppedAt` is the sim tick of the unit's most recent
+ * `dropOrders`. Durable (never removed), so a client that missed the dash itself still learns of the drop.
+ */
+export const OrderView = defineComponent<{ droppedAt: number }>('orderView', { sync: { fields: { droppedAt: 'u32' } } });
+
+/**
+ * Drops every standing movement order of `e` in tick `tick`: the move goal, an attack-move, the attack target
+ * and chase (`stopMoving` + `cancelAttack`), and records the tick in `OrderView`. A cast `ActionView` survives
+ * (only an attack action is cleared).
+ */
+export function dropOrders(world: World, e: EntityId, tick: number): void {
+  const v = world.get(e, OrderView);
+  if (v) v.droppedAt = tick;
+  else world.add(e, OrderView, { droppedAt: tick });
+  stopMoving(world, e);
+  const s = world.get(e, AttackState);
+  if (s) cancelAttack(world, e, s);
 }
 
 /**
@@ -181,12 +219,21 @@ export function createAutoAttackSystem(): System {
           s.swingStart = tick - s.readyAt < 1 ? s.readyAt : tick;
           s.phase = 'windup';
           s.phaseEndsAt = s.swingStart + period * world.getOrThrow(e, AutoAttack).windupFrac;
-          setAttackAction(world, e, tick, s.swingStart, s.phaseEndsAt);
+          s.swingStyle = attackStyleOf(world, ctx, e);
+          setAttackAction(world, e, tick, s.swingStart, s.phaseEndsAt, s.swingStyle);
           const p = world.getOrThrow(e, Position);
           const tp = world.getOrThrow(s.target, Position);
           const facing = world.get(e, Facing);
           if (facing && (tp.x !== p.x || tp.y !== p.y)) facing.angle = Math.atan2(tp.y - p.y, tp.x - p.x);
           ctx.events.emit({ type: 'attackStarted', unit: e, target: s.target });
+        }
+        if (s.phase === 'windup') {
+          // The style changed mid-windup (E's Flay): show the swing again, same timing, new style (also on the hit
+          // tick, before the hit below consumes it). Only a style change re-asserts, so a cast of another kind keeps
+          // its view. The writer keeps a same-tick cast and `swingStyle` advances only when it wrote, so the change
+          // is then taken up on the next combat phase.
+          const style = attackStyleOf(world, ctx, e);
+          if (style !== s.swingStyle && setAttackAction(world, e, tick, s.swingStart, s.phaseEndsAt, style)) s.swingStyle = style;
         }
         if (s.phase === 'windup' && tick >= s.phaseEndsAt) {
           const level = unitLevel(world, ctx.services.progress, e);

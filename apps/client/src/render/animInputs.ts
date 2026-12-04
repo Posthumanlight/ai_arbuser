@@ -1,4 +1,4 @@
-import { ACTION_ATTACK, ACTION_CAST, CASTABLE_SLOTS, TICK_RATE, type CastableSlot, type Vec2 } from '@arena/shared';
+import { ACTION_ATTACK, ACTION_CAST, ATTACK_STYLES, CASTABLE_SLOTS, TICK_RATE, type AttackStyle, type CastableSlot, type Vec2 } from '@arena/shared';
 import type { AnimInput } from '@arena/visuals';
 import type { PoseEvents } from './poseEvents';
 
@@ -45,6 +45,7 @@ export function animTicks(renderAtMs: number, delayMs: number, calibrated: boole
 interface MutableAction {
   kind: 'attack' | 'cast';
   slot: CastableSlot | undefined;
+  style: AttackStyle | undefined;
   seq: number;
   startTick: number;
   hitTick: number;
@@ -136,6 +137,7 @@ export class AnimInputs {
       a.kind = kind === ACTION_ATTACK ? 'attack' : 'cast';
       const slot = kind === ACTION_CAST ? CASTABLE_SLOTS[num(view.slot) ?? 0] : undefined;
       a.slot = slot !== undefined && slot !== 'P' ? slot : undefined; // CASTABLE_SLOTS never holds P
+      a.style = kind === ACTION_ATTACK ? ATTACK_STYLES[num(view.style) ?? 0] : undefined; // an unknown index falls back to the plain attack
       a.seq = num(view.seq) ?? 0;
       a.startTick = num(view.startTick) ?? 0;
       a.hitTick = num(view.hitTick) ?? a.startTick;
@@ -153,7 +155,9 @@ export class AnimInputs {
       if (events.dashStarted || s.dashKey !== startTick) {
         s.dashKey = startTick;
         s.dashBuf.startTick = startTick;
-        s.dashBuf.durationTicks = speed > 0 ? (Math.hypot(toX - x, toY - y) / speed) * TICK_RATE : 0;
+        // Elapsed ticks since the dash started (a late-seen DashView: the pose is already part-way) plus the
+        // remainder, so the clip still spans the whole dash.
+        s.dashBuf.durationTicks = speed > 0 ? Math.max(0, nowTick - startTick) + (Math.hypot(toX - x, toY - y) / speed) * TICK_RATE : 0;
       }
       input.dash = s.dashBuf;
     } else {
@@ -176,7 +180,7 @@ export class AnimInputs {
     if (!s) {
       s = {
         input: { nowTick: 0, speed: 0, moveSpeed: 0, dead: false, deadSinceTick: undefined, action: null, dash: null, hurt: false },
-        actionBuf: { kind: 'attack', slot: undefined, seq: 0, startTick: 0, hitTick: 0 },
+        actionBuf: { kind: 'attack', slot: undefined, style: undefined, seq: 0, startTick: 0, hitTick: 0 },
         dashBuf: { startTick: 0, durationTicks: 0 },
         dashKey: Number.NaN,
         lastHp: undefined,

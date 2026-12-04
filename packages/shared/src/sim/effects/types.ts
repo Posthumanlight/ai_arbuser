@@ -76,10 +76,13 @@ export interface ResetAttackEffect {
  * (movement.md, forced motion). Pillars and the zone edge stop it; units do not (a dashing unit is phasing).
  * Every unit passing `filter` whose body the swept path touches runs `onPass` once, as the target. `width`
  * is the full width of the swept rectangle (the `line` shape's width): a unit is touched when its body
- * overlaps it.
+ * overlaps it. `cancelOrders`: when the dash starts, the caster's earlier movement orders (move goal,
+ * attack-move, attack target) are dropped, so it stands after the dash; orders given afterwards are kept
+ * and run after it.
  */
 export interface DashEffect {
   readonly type: 'dash';
+  readonly cancelOrders?: boolean;
   readonly range: Scalar;
   readonly speed: number;
   readonly width: number;

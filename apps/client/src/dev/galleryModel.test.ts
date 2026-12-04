@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { VISUAL_DEFS, type SkinnedVisual } from '@arena/shared';
-import { advanceWindow, crossedHit, galleryEntries, skinnedVisuals, playWindow } from './galleryModel';
+import { advanceWindow, crossedHit, galleryEntries, skinnedVisuals, playWindow, stepWindow, GALLERY_STEP_SECONDS, exitMarks } from './galleryModel';
 
 const innae = VISUAL_DEFS.find((v): v is SkinnedVisual => v.kind === 'skinned' && v.id === 'c1_innae')!;
 
@@ -58,6 +58,28 @@ describe('galleryModel', () => {
       expect(crossedHit(2.9, r.unwrapped, 2.5)).toBe(false);
       const one = advanceWindow(2.9, 0.2, 1, [0, 3], false);
       expect(crossedHit(2.9, one.unwrapped, 2.95)).toBe(true);
+    });
+  });
+
+  describe('stepWindow (frame stepping while paused)', () => {
+    it('steps one frame either way and wraps a loop inside its window', () => {
+      expect(GALLERY_STEP_SECONDS).toBeCloseTo(1 / 60, 9);
+      expect(stepWindow(1, GALLERY_STEP_SECONDS, [0, 3], true)).toBeCloseTo(1 + 1 / 60, 9);
+      expect(stepWindow(1, -GALLERY_STEP_SECONDS, [0, 3], true)).toBeCloseTo(1 - 1 / 60, 9);
+      expect(stepWindow(2.995, GALLERY_STEP_SECONDS, [0, 3], true)).toBeCloseTo(2.995 + 1 / 60 - 3, 9);
+      expect(stepWindow(0.005, -GALLERY_STEP_SECONDS, [0, 3], true)).toBeCloseTo(3 + 0.005 - 1 / 60, 9);
+    });
+
+    it('a one-shot clamps at both window ends', () => {
+      expect(stepWindow(2.995, GALLERY_STEP_SECONDS, [0, 3], false)).toBe(3);
+      expect(stepWindow(0.2, -GALLERY_STEP_SECONDS, [0.2, 3], false)).toBe(0.2);
+    });
+  });
+
+  describe('exitMarks (the neutral-time marks on the timeline)', () => {
+    it('lists the detected times, and the data ones separately when set; times outside the clip are dropped', () => {
+      expect(exitMarks([0.01, 0.53], undefined, 1.03)).toEqual({ detected: [0.01, 0.53], data: [] });
+      expect(exitMarks([0.01, 0.53], [0.1, 0.6, 5], 1.03)).toEqual({ detected: [0.01, 0.53], data: [0.1, 0.6] });
     });
   });
 });

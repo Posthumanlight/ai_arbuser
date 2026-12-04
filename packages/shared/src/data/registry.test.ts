@@ -85,6 +85,10 @@ describe('buildRegistry status validation', () => {
   it('an unknown tag is rejected', () => {
     expect(() => build([status({ tags: ['invisible'] })])).toThrow(/unknown tag/);
   });
+  it('an unknown attackStyle is rejected, a known one is valid', () => {
+    expect(() => build([status({ attackStyle: 'frenzied' })])).toThrow(/unknown attackStyle 'frenzied'/);
+    expect(() => build([status({ attackStyle: 'empowered' })])).not.toThrow();
+  });
 });
 
 describe('buildRegistry hero roster', () => {

@@ -30,6 +30,8 @@ export const INNAE_EVISCERATION: AbilityDef = {
       type: 'dash',
       range: { base: Q_RANGE },
       speed: 22,
+      // She stands after the dash: her earlier move/attack orders are dropped (orders given during it run after).
+      cancelOrders: true,
       // `width` is the full width of the swept line: her radius + pad on each side.
       width: 2 * (RADIUS + Q_HIT_PAD),
       filter: { team: 'enemy' },
@@ -94,6 +96,7 @@ export const INNAE_FLAY_STATUS: StatusDef = {
   description: "The next basic attack deals bonus physical damage and cuts Evisceration's cooldown by 2 seconds.",
   duration: 5,
   stacking: 'refresh',
+  attackStyle: 'empowered',
   triggers: [
     {
       on: 'onAttackHit',

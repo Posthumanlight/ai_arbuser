@@ -69,6 +69,7 @@ describe('interest management by zone', () => {
     await until(room, () => get(b.state, String(creep))?.actionView !== undefined);
     await ticks(room, 3);
     expect(get(b.state, String(creep))?.actionView).toBeDefined();
+    expect(typeof get(b.state, String(creep))?.actionView?.style).toBe('number'); // the attack style rides the synced view
     expect(get(a.state, String(creep))).toBeUndefined();
     const aHero = ids(a.state).find((k) => get(a.state, k)?.owner?.player === a.sessionId)!;
     expect(get(a.state, aHero)?.actionView).toBeDefined();

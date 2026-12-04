@@ -36,11 +36,15 @@ export const INNAE_VISUAL: SkinnedVisual = {
     victory: { clip: 'Boxing_Practice', loop: true },
   },
   actions: {
-    'cast.Q': { clip: 'Charged_Slash', loop: false, fit: 'dash' },
+    // The whole 2.2 s clip fitted to the dash (no range).
+    'cast.Q': { clip: 'Charged_Spell_Cast', loop: false, fit: 'dash' },
     // DRAFT trim: skip the wind-up of the 3.17 s source clip.
     'cast.W': { clip: 'Left_Slash', loop: false, range: [0.6, 1.8] },
-    'cast.E': { clip: 'Skill_01', loop: false },
+    // E (Flay) has no cast clip: it empowers the next auto-attack, which plays `attack.empowered`.
     // Like every action, upper body while moving (she keeps running), full body when standing.
-    'cast.R': { clip: 'Charged_Spell_Cast', loop: false },
+    'cast.R': { clip: 'Skill_01', loop: false },
+    // The auto-attack swung while a status declares `attackStyle: 'empowered'` (E, Flay).
+    // DRAFT hitTime: the strike lands ~1.0 s into the 2.2 s clip; tune in the gallery (/dev/models.html).
+    'attack.empowered': { clip: 'Charged_Slash', loop: false, fit: 'windup', hitTime: 1.0 },
   },
 };

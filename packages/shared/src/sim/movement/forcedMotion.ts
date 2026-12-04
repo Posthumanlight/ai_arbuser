@@ -15,7 +15,8 @@ import { createWorldEnv } from './kernel/worldEnv';
  * A unit moved by an effect instead of its steering (movement.md, forced motion). M7 has one kind, the
  * dash. Server only (it holds the cast context); clients get `DashView`.
  * - While it exists the unit counts as phasing (CcFlagsSystem folds it into `CcFlags.phasing`), its steering
- *   and auto-attack swings are suspended (its move goal and attack target are kept) and casts are rejected
+ *   and auto-attack swings are suspended (its move goal and attack target are kept, unless
+ *   the dash has `cancelOrders`: those were dropped when it started, and orders given later are kept; see `OrderView`) and casts are rejected
  *   as `busy`. Death removes it.
  * - `startTick` is the first tick that moves (see DASH_LEAD_TICKS); `hit` lists the units already passed.
  */
@@ -57,18 +58,19 @@ export const DASH_LEAD_TICKS = 2;
  * Effect `dash`: starts a forced motion of `ctx.source` toward `ctx.point`, clamped to `range`, in tick
  * `tick` (a new dash replaces the current one). No point, a source that is dead or dying, or a point on
  * the source itself (a zero-length dash) starts nothing: such a dash is over at once and hits nothing.
+ * Returns whether a dash started (the caller drops the caster's orders for `def.cancelOrders`).
  */
-export function startDash(world: World, ctx: EffectContext, def: DashEffect, range: number, tick: number): void {
+export function startDash(world: World, ctx: EffectContext, def: DashEffect, range: number, tick: number): boolean {
   const e = ctx.source;
   const point = ctx.point;
-  if (point === undefined || !isAliveNow(world, e)) return;
+  if (point === undefined || !isAliveNow(world, e)) return false;
   const p = world.get(e, Position);
-  if (!p) return;
+  if (!p) return false;
   const dx = point.x - p.x;
   const dy = point.y - p.y;
   const dist = Math.hypot(dx, dy);
   const k = dist > 0 ? Math.min(1, Math.max(0, range) / dist) : 0;
-  if (!(dist * k > DASH_ARRIVE_EPS)) return;
+  if (!(dist * k > DASH_ARRIVE_EPS)) return false;
   const toX = p.x + dx * k;
   const toY = p.y + dy * k;
   const startTick = tick + DASH_LEAD_TICKS;
@@ -76,6 +78,7 @@ export function startDash(world: World, ctx: EffectContext, def: DashEffect, ran
   world.add(e, DashView, { toX, toY, speed: def.speed, startTick });
   const f = world.get(e, Facing);
   if (f) f.angle = Math.atan2(dy, dx);
+  return true;
 }
 
 /**

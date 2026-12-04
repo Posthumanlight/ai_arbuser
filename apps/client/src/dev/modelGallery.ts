@@ -13,9 +13,9 @@ import {
   WebGLRenderer,
   type AnimationAction,
 } from 'three';
-import { UNIT_DEFS, type SkinnedVisual } from '@arena/shared';
-import { groundTimeScale, instantiate, loadUnitModel, naturalGroundSpeed, type UnitModel, type UnitModelTemplate } from '@arena/visuals';
-import { advanceWindow, crossedHit, galleryEntries, playWindow, skinnedVisuals, type GalleryEntry } from './galleryModel';
+import { SKELETON_FAMILIES, UNIT_DEFS, type SkinnedVisual } from '@arena/shared';
+import { AnimationController, findNeutralTimes, groundTimeScale, instantiate, loadUnitModel, naturalGroundSpeed, type AnimInput, type UnitModel, type UnitModelTemplate } from '@arena/visuals';
+import { GALLERY_STEP_SECONDS, advanceWindow, crossedHit, exitMarks, galleryEntries, playWindow, skinnedVisuals, stepWindow, type GalleryEntry } from './galleryModel';
 
 /**
  * Dev-only model gallery (serve mode only, apps/client/dev/models.html; not part of `vite build`). Plays every clip
@@ -53,6 +53,12 @@ let timeScale = 1;
 let fullClip = false;
 let cameraYaw = 0.6;
 let visual: SkinnedVisual | null = null;
+let paused = false;
+/**
+ * The stop preview: the real AnimationController walking (speed > 0) and, after "Stop now", stopping (speed 0) so it
+ * continues to the next exit time and crossfades to idle exactly as in game (waitToExit lives in the controller).
+ */
+let preview: { ctl: AnimationController; moving: boolean; clip: string } | null = null;
 /** `?count=N` shows N copies in a grid (all running), to measure draw calls and fps of a crowd of one skinned visual. */
 const COUNT = Math.max(1, Math.min(48, Number(new URLSearchParams(location.search).get('count')) || 1));
 const crowd: { model: UnitModel; mixer: AnimationMixer }[] = [];
@@ -70,6 +76,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
 
 const info = el('div', { id: 'info', 'data-testid': 'gallery-info' });
 const loco = el('div', { id: 'loco', 'data-testid': 'gallery-locomotion' });
+const clockTime = el('div', { id: 'clocktime', 'data-testid': 'gallery-time' });
+const stopState = el('div', { id: 'stopstate', 'data-testid': 'gallery-stop-state' });
 const scrub = el('div', { id: 'scrub' });
 const rangeBand = el('div', { class: 'range' });
 const hitMark = el('div', { class: 'hit', 'data-testid': 'gallery-hit-marker' });
@@ -128,7 +136,31 @@ function setVisual(def: SkinnedVisual): void {
   const yaw = el('input', { type: 'range', min: '-3.14', max: '3.14', step: '0.05', value: String(cameraYaw) });
   yaw.oninput = () => (cameraYaw = Number(yaw.value));
   yawLabel.append(yaw);
-  panel.append(speedLabel, fullLabel, yawLabel, el('h2', {}, 'Clip time (blue = range, yellow = hitTime)'), scrub, info, el('h2', {}, 'Locomotion (measured stride)'), loco);
+  const transport = el('div', { class: 'row' });
+  const mk = (label: string, testid: string, onclick: () => void): HTMLButtonElement => {
+    const b = el('button', { type: 'button', 'data-testid': testid }, label);
+    b.onclick = onclick;
+    transport.append(b);
+    return b;
+  };
+  const pauseBtn = mk(paused ? 'Resume' : 'Pause', 'gallery-pause', () => {
+    paused = !paused;
+    pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+  });
+  mk('-1 frame', 'gallery-step-back', () => stepBy(-GALLERY_STEP_SECONDS));
+  mk('+1 frame', 'gallery-step-fwd', () => stepBy(GALLERY_STEP_SECONDS));
+  mk('Walk (controller)', 'gallery-preview-walk', () => startPreview(true));
+  mk('Stop now', 'gallery-stop-now', () => startPreview(false));
+  panel.append(
+    speedLabel,
+    fullLabel,
+    yawLabel,
+    transport,
+    el('h2', {}, 'Clip time (blue = range, yellow = hitTime, green = detected neutral, orange = data exitTimes)'),
+    clockTime,
+    scrub,
+    stopState,
+    info, el('h2', {}, 'Locomotion (measured stride)'), loco);
   loco.textContent = '';
 
   void loadModel(def);
@@ -144,6 +176,7 @@ async function loadModel(def: SkinnedVisual): Promise<void> {
   }
   action = null;
   current = null;
+  preview = null;
   model = instantiate(template);
   scene.add(model.root);
   mixer = new AnimationMixer(model.root);
@@ -191,6 +224,89 @@ function locomotionReport(def: SkinnedVisual, template: UnitModelTemplate): stri
   return lines.join('\n');
 }
 
+/** The visual's locomotion meta (run, else walk): what the stop preview walks with. */
+function locomotionMeta(def: SkinnedVisual) {
+  return def.clips.run ?? def.clips.walk;
+}
+
+/** Neutral-time marks on the timeline of a looping clip: detected from the feet (green) and the data `exitTimes` (orange). */
+function drawExitMarks(entry: GalleryEntry, duration: number): void {
+  for (const m of scrub.querySelectorAll('.exit')) m.remove();
+  if (!model || !visual || !entry.loop) return;
+  const detected = findNeutralTimes(model.template.scene, model.template.clips.get(entry.clip)!, SKELETON_FAMILIES[visual.family].feet);
+  const data = Object.values(visual.clips).find((m) => m.clip === entry.clip)?.exitTimes;
+  const marks = exitMarks(detected, data, duration);
+  const add = (times: number[], cls: string): void => {
+    for (const t of times) {
+      const mark = el('div', { class: cls, title: t.toFixed(3) });
+      mark.style.left = `${(t / duration) * 100}%`;
+      scrub.append(mark);
+    }
+  };
+  add(marks.detected, 'exit');
+  add(marks.data, 'exit data');
+  const fmt = (ts: number[]): string => (ts.length ? ts.map((t) => t.toFixed(3)).join(', ') : '-');
+  stopState.dataset.detected = marks.detected.map((t) => t.toFixed(3)).join(',');
+  stopState.textContent = `neutral times (s): detected ${fmt(marks.detected)}  data ${fmt(marks.data)}\ncopy into the data as exitTimes: [${marks.detected.map((t) => t.toFixed(3)).join(', ')}]`;
+}
+
+function previewInput(moving: boolean): AnimInput {
+  const meta = visual ? locomotionMeta(visual) : undefined;
+  const speed = moving ? (meta?.speed ?? 1) * timeScale : 0;
+  return { nowTick: 0, speed, moveSpeed: meta?.speed ?? 1, dead: false, action: null, dash: null, hurt: false };
+}
+
+/** Starts (or switches) the real-controller preview: walking, or stopping from a walk (the deferred crossfade to idle). */
+function startPreview(moving: boolean): void {
+  if (!model || !mixer || !visual) return;
+  const meta = locomotionMeta(visual);
+  if (!meta) return;
+  if (!preview) {
+    mixer.stopAllAction();
+    preview = { ctl: new AnimationController(model, visual, mixer), moving: true, clip: meta.clip };
+    current = null;
+    action = null;
+    for (const m of scrub.querySelectorAll('.exit')) m.remove();
+    const clip = model.template.clips.get(meta.clip);
+    if (clip) drawExitMarks({ ...galleryEntries(visual).find((e) => e.clip === meta.clip)!, loop: true }, clip.duration);
+  }
+  preview.moving = moving;
+  document.body.dataset.galleryPlaying = moving ? 'preview:walk' : 'preview:stop';
+}
+
+/** One preview frame through the controller; the readout shows the walk's clip time and what the controller is playing. */
+function stepPreview(dt: number): void {
+  if (!preview) return;
+  preview.ctl.update(previewInput(preview.moving), dt);
+  const clip = model?.template.clips.get(preview.clip);
+  const a = clip && mixer ? mixer.clipAction(clip) : null;
+  const dur = clip?.duration ?? 1;
+  if (a) head.style.left = `${((a.time % dur) / dur) * 100}%`;
+  const d = preview.ctl.debug;
+  clockTime.textContent = `controller: ${d.role ?? '-'} (${d.clip ?? '-'})  walk clip time ${a ? (a.time % dur).toFixed(3) : '-'} / ${dur.toFixed(3)} s`;
+  clockTime.dataset.role = d.role ?? '';
+}
+
+/** Pause + step: one frame of clip time (or of the preview) either way. */
+function stepBy(delta: number): void {
+  paused = true;
+  if (preview) {
+    if (delta > 0) stepPreview(delta);
+    return;
+  }
+  if (!action || !current || !mixer) return;
+  action.time = stepWindow(action.time, delta, current.window, current.entry.loop);
+  showClock();
+  mixer.update(0);
+}
+
+function showClock(): void {
+  if (!action) return;
+  const dur = action.getClip().duration;
+  clockTime.textContent = `clip time ${action.time.toFixed(3)} / ${dur.toFixed(3)} s`;
+  head.style.left = `${(action.time / dur) * 100}%`;
+}
+
 function play(entry: GalleryEntry): void {
   if (!model || !mixer) return;
   const clip = model.template.clips.get(entry.clip);
@@ -199,6 +315,8 @@ function play(entry: GalleryEntry): void {
     return;
   }
   mixer.stopAllAction();
+  preview = null;
+  stopState.textContent = '';
   action = mixer.clipAction(clip);
   const win = fullClip ? playWindow(undefined, clip.duration) : playWindow(entry.range, clip.duration);
   action.reset();
@@ -213,6 +331,7 @@ function play(entry: GalleryEntry): void {
   rangeBand.style.width = `${((win[1] - win[0]) / clip.duration) * 100}%`;
   hitMark.style.display = entry.hitTime === undefined ? 'none' : 'block';
   if (entry.hitTime !== undefined) hitMark.style.left = pct(entry.hitTime);
+  drawExitMarks(entry, clip.duration);
   info.dataset.clip = clip.name;
   info.textContent =
     `${entry.id}\nclip ${entry.clip}  (${clip.duration.toFixed(2)} s)\nwindow ${win[0].toFixed(2)} .. ${win[1].toFixed(2)} s\n` +
@@ -224,16 +343,17 @@ let last = performance.now();
 function frame(now: number): void {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
-  if (mixer && action && current && model) {
+  if (preview) {
+    if (!paused) stepPreview(dt);
+  } else if (mixer && action && current && model) {
     const [start] = current.window;
-    const dur = action.getClip().duration;
     if (current.hold > 0) {
       current.hold -= dt;
       if (current.hold <= 0) {
         action.time = start;
         action.paused = false;
       }
-    } else {
+    } else if (!paused) {
       const before = action.time;
       const step = advanceWindow(before, dt, timeScale, current.window, current.entry.loop);
       action.time = step.time;
@@ -243,7 +363,7 @@ function frame(now: number): void {
       }
       hitMark.classList.toggle('flash', crossedHit(before, step.unwrapped, current.entry.hitTime));
     }
-    head.style.left = `${(action.time / dur) * 100}%`;
+    showClock();
     mixer.update(0);
   }
   for (const c of crowd) c.mixer.update(dt);

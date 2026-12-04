@@ -4,7 +4,7 @@ import { createMirrorTargetEnv } from './mirrorTargetEnv';
 import { SimReconciler, type InputHandle } from '@colyseus/sdk';
 import { MoveInputSender } from './MoveInputSender';
 import { copyHeroControl, createHeroControl, createPredictedHero, HeroStepper, type HeroControl, type PredictedHero } from './predictHero';
-import { readDashView, resetDashTrack } from './predictDash';
+import { readDashView, readOrdersDroppedAt, resetDashTrack } from './predictDash';
 import type { MirrorEntity, StateMirror } from './StateMirror';
 
 /** One fixed sim step; given to SimReconciler explicitly (the handle advertises no patchRate). */
@@ -224,7 +224,7 @@ export class Prediction {
       step: (ctx, w, frame) => {
         // Input seq → server tick: the latest patch's tick processed the acked seq, one frame per tick since.
         const serverTick = ctx.tick + this.mirror.tick - this.input.lastProcessed;
-        this.stepper.step(w.hero, frame, ctx.dt, ctx, readDashView(this.ownEntity()?.components, this.dash), serverTick);
+        this.stepper.step(w.hero, frame, ctx.dt, ctx, readDashView(this.ownEntity()?.components, this.dash), serverTick, readOrdersDroppedAt(this.ownEntity()?.components));
         const slot = ctx.tick % CONTROL_RING;
         copyHeroControl(w.hero, this.ring[slot]!);
         this.ringSeq[slot] = ctx.tick;

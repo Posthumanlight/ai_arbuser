@@ -54,6 +54,8 @@ function clipErrors(doc: Document, def: SkinnedVisual): string[] {
       }
       const duration = (durations.get(clip) ?? 0).toFixed(3);
       if (meta.range && past(meta.range[1], clip)) errors.push(`${clip}: range [${meta.range.join(', ')}] ends past the clip end (${duration} s)`);
+      const late = meta.exitTimes?.find((t) => past(t, clip));
+      if (late !== undefined) errors.push(`${clip}: exitTime ${late} is past the clip end (${duration} s)`);
       const hitTime = meta.variantHitTimes?.[clip] ?? meta.hitTime;
       if (hitTime !== undefined && past(hitTime, clip)) errors.push(`${clip}: hitTime ${hitTime} is past the clip end (${duration} s)`);
       if (meta.loop) {

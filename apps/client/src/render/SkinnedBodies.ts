@@ -14,7 +14,7 @@ export const WARM_TIMEOUT_MS = 4000;
 
 /** What a skinned body drives per frame (an `AnimationController`, or a fake in tests). */
 export interface SkinnedController {
-  readonly debug: { readonly role: ClipRole | null; readonly action: ActionKey | null; readonly clip?: string | null; readonly timeScale?: number | null };
+  readonly debug: { readonly role: ClipRole | null; readonly action: ActionKey | null; readonly clip?: string | null; readonly timeScale?: number | null; readonly actionClip?: string | null; readonly actionTimeScale?: number | null };
   update(input: AnimInput, dt: number): void;
   dispose(): void;
 }
@@ -98,9 +98,9 @@ export class SkinnedBodies implements BodyViews {
     return this.entries.get(id)?.model ?? null;
   }
 
-  debugOf(id: string): { role: ClipRole | null; action: ActionKey | null; clip: string | null; timeScale: number | null } | null {
+  debugOf(id: string): { role: ClipRole | null; action: ActionKey | null; clip: string | null; timeScale: number | null; actionClip: string | null; actionTimeScale: number | null } | null {
     const ctl = this.entries.get(id)?.ctl;
-    return ctl ? { role: ctl.debug.role, action: ctl.debug.action, clip: ctl.debug.clip ?? null, timeScale: ctl.debug.timeScale ?? null } : null;
+    return ctl ? { role: ctl.debug.role, action: ctl.debug.action, clip: ctl.debug.clip ?? null, timeScale: ctl.debug.timeScale ?? null, actionClip: ctl.debug.actionClip ?? null, actionTimeScale: ctl.debug.actionTimeScale ?? null } : null;
   }
 
   /** Holds the unit if its visual is skinned (others are ignored) and starts loading its template. */
