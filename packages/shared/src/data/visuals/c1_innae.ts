@@ -15,11 +15,12 @@ export const INNAE_VISUAL: SkinnedVisual = {
   // sim facing, so a +π/2 yaw turns +Z onto the facing direction.
   yawOffset: Math.PI / 2,
   placeholderBody: 0x9e1f3c,
-  walkBelow: 0.4,
   clips: {
     idle: { clip: 'Idle_11', loop: true },
-    run: { clip: 'Running', loop: true, speed: 5 },
-    walk: { clip: 'Walking', loop: true },
+    // The one locomotion clip: Walking sped up to her ground speed. `speed` is its natural stride (u/s), measured on the
+    // processed GLB by measureStrideSpeed; the pipeline guard test (tools/model-pipeline pipeline.test.ts, 'locomotion
+    // stride') fails if it drifts more than 10 %. Capped so a fast hero never plays a blur.
+    run: { clip: 'Walking', loop: true, speed: 1.41, maxTimeScale: 2.5 },
     attack: {
       clip: 'Right_Hand_Sword_Slash',
       loop: false,

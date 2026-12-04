@@ -12,7 +12,7 @@ import { selectTargets, type TargetQuery } from '../targeting/selectTargets';
 import type { ZoneId } from '../../data/maps/types';
 import type { TargetFilter } from '../targeting/types';
 import { isActive } from './life';
-import { ACTION_ATTACK, clearAction, setAction } from './actionView';
+import { clearAttackAction, setAttackAction } from './actionView';
 
 /** From the unit def (`attack`): melee only in M4. */
 export const AutoAttack = defineComponent<{ windupFrac: number }>('autoAttack');
@@ -49,7 +49,7 @@ export function cancelAttack(world: World, e: EntityId, s: AttackStateData): voi
   s.moveTo = null;
   if (s.phase === 'windup') {
     s.phase = 'idle';
-    clearAction(world, e);
+    clearAttackAction(world, e);
   }
 }
 
@@ -123,7 +123,7 @@ export function createAutoAttackSystem(): System {
           // Swings are suspended during forced motion; the target and orders are kept for after it.
           if (s.phase === 'windup') {
             s.phase = 'idle';
-            clearAction(world, e);
+            clearAttackAction(world, e);
           }
           continue;
         }
@@ -134,7 +134,7 @@ export function createAutoAttackSystem(): System {
           s.auto = false;
           if (s.phase === 'windup') {
             s.phase = 'idle';
-            clearAction(world, e);
+            clearAttackAction(world, e);
           }
         }
         const range = ctx.services.stats.get(e, 'attackRange');
@@ -161,7 +161,7 @@ export function createAutoAttackSystem(): System {
         if (gap(world, e, s.target) > range) {
           if (s.phase === 'windup') {
             s.phase = 'idle';
-            clearAction(world, e);
+            clearAttackAction(world, e);
           }
           if (s.auto) {
             // An auto-acquired target walked away: drop it and pick whoever is in range now (next tick).
@@ -181,7 +181,7 @@ export function createAutoAttackSystem(): System {
           s.swingStart = tick - s.readyAt < 1 ? s.readyAt : tick;
           s.phase = 'windup';
           s.phaseEndsAt = s.swingStart + period * world.getOrThrow(e, AutoAttack).windupFrac;
-          setAction(world, e, ACTION_ATTACK, 0, s.swingStart, s.phaseEndsAt);
+          setAttackAction(world, e, tick, s.swingStart, s.phaseEndsAt);
           const p = world.getOrThrow(e, Position);
           const tp = world.getOrThrow(s.target, Position);
           const facing = world.get(e, Facing);

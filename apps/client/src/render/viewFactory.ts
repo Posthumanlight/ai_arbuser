@@ -1,18 +1,22 @@
 import type { Scene } from 'three';
-import { visualDef, type ActionKey, type ClipRole, type SkinnedVisual } from '@arena/shared';
+import { DEFAULT_TURN_TIME, visualDef, type ActionKey, type ClipRole, type SkinnedVisual, type VisualDef } from '@arena/shared';
 import type { AnimInput, UnitModelTemplate } from '@arena/visuals';
 import type { BodyViews } from './bodyViews';
+import { FacingSmoother } from './facingSmoother';
 import { PlaceholderBodies } from './PlaceholderBodies';
 import { RingBatch, type UnitStyle } from './RingBatch';
 import { SkinnedBodies, WARM_TIMEOUT_MS, type SkinnedBodiesOptions } from './SkinnedBodies';
 
 export type BodyKind = 'placeholder' | 'skinned';
 
-/** What `__debug.unitAnim(id)` reports: the body kind, and for a skinned body its current clip role and action. */
+/** What `__debug.unitAnim(id)` reports: the body kind, and for a skinned body its current clip role, base clip, tempo and action. */
 export interface UnitAnimDebug {
   readonly kind: BodyKind;
   readonly role?: ClipRole | null;
   readonly action?: ActionKey | null;
+  /** The base clip (GLB clip name) and its playback speed multiplier. */
+  readonly clip?: string | null;
+  readonly timeScale?: number | null;
 }
 
 export interface UnitViewsOptions {
@@ -30,6 +34,11 @@ export function bodyKindOf(visualId: string | undefined): BodyKind {
   return visualId !== undefined && visualDef(visualId)?.kind === 'skinned' ? 'skinned' : 'placeholder';
 }
 
+/** Seconds a 180 degree turn of the unit's model takes: its visual's `turnTime`, else `DEFAULT_TURN_TIME`. */
+export function turnTimeOf(def: VisualDef | undefined): number {
+  return def?.turnTime ?? DEFAULT_TURN_TIME;
+}
+
 /**
  * Every unit's view (client.md "Unit views"): a ground ring in the shared `RingBatch`, plus a body chosen by
  * its visual's kind (`bodyKindOf`). A skinned unit shows the placeholder figurine until its model has
@@ -43,6 +52,8 @@ export class UnitViews implements BodyViews {
   readonly placeholders: PlaceholderBodies;
   readonly skinned: SkinnedBodies;
   private readonly failed = new Set<string>();
+  private readonly facings = new FacingSmoother();
+  private readonly turnTimes = new Map<string, number>();
   private readonly warn: (message: string, error: unknown) => void;
 
   constructor(scene: Scene, capacity: number, opts: UnitViewsOptions) {
@@ -81,6 +92,7 @@ export class UnitViews implements BodyViews {
 
   add(id: string, visualId: string | undefined, style: UnitStyle): void {
     this.remove(id);
+    this.turnTimes.set(id, turnTimeOf(visualId === undefined ? undefined : visualDef(visualId)));
     this.rings.add(id, style);
     this.placeholders.add(id, visualId, style);
     if (bodyKindOf(visualId) === 'skinned' && visualId !== undefined && !this.failed.has(visualId)) this.skinned.add(id, visualId, style);
@@ -91,6 +103,8 @@ export class UnitViews implements BodyViews {
   }
 
   remove(id: string): void {
+    this.facings.remove(id);
+    this.turnTimes.delete(id);
     this.rings.remove(id);
     this.placeholders.remove(id);
     this.skinned.remove(id);
@@ -115,13 +129,28 @@ export class UnitViews implements BodyViews {
     const kind = this.kindOf(id);
     if (kind !== 'skinned') return kind ? { kind } : null;
     const d = this.skinned.debugOf(id);
-    return { kind, role: d?.role ?? null, action: d?.action ?? null };
+    return { kind, role: d?.role ?? null, action: d?.action ?? null, clip: d?.clip ?? null, timeScale: d?.timeScale ?? null };
   }
 
-  setPose(id: string, x: number, y: number, facing: number): void {
+  /** Call once per frame before the poses: the frame time the facing smoothing steps by. */
+  beginFrame(dt: number): void {
+    this.facings.beginFrame(dt);
+  }
+
+  /**
+   * `facing` is the sim facing; the bodies get the smoothed one (`FacingSmoother`). `snap` shows it at once
+   * (a dash start, a respawn); a position jump beyond `SNAP_DISTANCE` does too.
+   */
+  setPose(id: string, x: number, y: number, facing: number, snap = false): void {
+    const shown = this.facings.facing(id, x, y, facing, this.turnTimes.get(id) ?? DEFAULT_TURN_TIME, snap);
     this.rings.setPose(id, x, y);
-    this.placeholders.setPose(id, x, y, facing);
-    this.skinned.setPose(id, x, y, facing);
+    this.placeholders.setPose(id, x, y, shown);
+    this.skinned.setPose(id, x, y, shown);
+  }
+
+  /** DEV debug: the unit's shown and target facing, or null for an unknown id. */
+  yawOf(id: string): { shown: number; target: number } | null {
+    return this.facings.debugOf(id);
   }
 
   hide(id: string): void {

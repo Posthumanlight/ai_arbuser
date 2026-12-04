@@ -50,7 +50,8 @@ flowchart TB
 - Untargetable units (`ccFlags.targetable` false) render at `UNTARGETABLE_OPACITY` (0.5) on either body. A dead placeholder unit is hidden; a dead skinned unit keeps its body (the death clip holds its last frame) and loses its ring and bars.
 - Draw calls: 1 (rings) + 3 (placeholders) for any number of units, + 1 per visible skinned unit (one primitive each).
 - WebGL context loss: `contextLost()` disposes every skinned model and controller (templates stay cached), `contextRestored()` instantiates them again at their last pose; the controllers resume from state. The instanced batches are re-uploaded by three itself.
-- `__debug.unitAnim(id)` → `{ kind: 'placeholder' | 'skinned', role?, action? }` (dev builds).
+- `__debug.unitAnim(id)` → `{ kind: 'placeholder' | 'skinned', role?, action?, clip?, timeScale? }` (dev builds; `clip` is the base clip's GLB name and `timeScale` its tempo, M8.1).
+- **Smoothed yaw (M8.1):** every unit's model turns smoothly towards its sim facing, for both body kinds, in one place: `UnitViews.setPose(id, x, y, facing, snap?)` runs the unit's `FacingSmoother` (`render/facingSmoother.ts`, stepping `stepYaw` from `@arena/visuals`) and hands the *smoothed* facing to both bodies (the `BodyViews.setPose` signature is unchanged). The frame loop calls `units.beginFrame(dt)` first. The sim facing, aim assist and prediction are untouched (visual only). The turn time is the visual's `turnTime` (default `DEFAULT_TURN_TIME` = 0.15 s for a 180 degree turn to settle within 2 degrees; frame-rate independent). The unit shows its target facing at once (snaps) on: its first pose, an explicit `snap` (a dash starting, a respawn: `PoseEventTracker.observe(unit).snap`, derived once per frame for EVERY unit, skinned or not, in `render/poseEvents.ts`; the flag lives only in the returned per-frame object, so it is true for that frame only and `AnimInputs.build` shares it), or a per-frame position jump beyond `SNAP_DISTANCE` (3 u: positions come from interpolation/prediction, whose per-frame step at the fastest legitimate motion, a 22 u/s dash at a 0.1 s frame, is 2.2 u; larger jumps are teleports, respawns or corrections, and a long hitch snapping is wanted. The dt cap does not bound the pose step). `units.remove` forgets the unit's state. `__debug.unitYaw(id)` → `{ shown, target }` (dev builds, radians of the sim facing).
 
 ## Interfaces at boundaries (LSP/DIP)
 
@@ -85,7 +86,7 @@ requestAnimationFrame:
   now = clock.serverTimeEstimate()
   prediction.advance(now)                // fixed 20 Hz substeps, own hero (SimReconciler)
   viewSystems.forEach(s => s.update(now, frameDt))   // interpolate others, update mixers + crowd
-  // as built (M8): per unit setOpacity → setPose → setAnim(AnimInputs.build(...)) on UnitViews, then UnitViews.update(dt)
+  // as built (M8): per unit setOpacity → setPose(…, PoseEventTracker.observe(unit).snap) → setAnim(AnimInputs.build(…, events)) on UnitViews, then UnitViews.update(dt)
   renderer.render(scene, camera)
   every 100 ms: hudStore.refresh(mirror)
 ```
@@ -110,6 +111,8 @@ requestAnimationFrame:
 - **Audio:** unlock the `AudioContext` on the first pointer event.
 
 ## Asset loading
+*Dev gallery (M8):* `apps/client/dev/models.html` (served by `npm run dev` at `/dev/models.html`, never in `vite build`) plays every clip role and action of every skinned visual with the same loader; see [rendering-animation](systems/rendering-animation.md#dev-model-gallery-as-built-m8).
+
 - The grey-box placeholders ship in the JS bundle. Clip packs load once per skeleton family. Hero and boss GLBs (meshopt/Draco) are lazy-loaded per match after hero select; the loading screen waits on the 5 picked heroes plus the round-1 creeps (GLB + baked animation texture).
 - Initial download target < 10 MB. Bosses are preloaded during the Prep before their round.
 

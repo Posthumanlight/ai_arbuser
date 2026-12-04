@@ -55,7 +55,7 @@ interface ClipMeta {                                // data/visuals.ts, per clip
 4. **`textureCompress`:** WebP (`EXT_texture_webp`), at most 1024², via sharp.
 5. **`meshopt`:** reorder + quantize (`KHR_mesh_quantization`) + `EXT_meshopt_compression`. The client decodes it with three's `MeshoptDecoder`.
 
-Clips are **not trimmed**: a `range` is applied at runtime by the animation controller, and the pipeline only validates it. Processing is deterministic (same source → same bytes).
+Clips are **not trimmed**: a `range` is applied at runtime by the animation controller, and the pipeline only validates it. A `range` is only for one-shots other than `death`: the registry rejects a `range` on a `loop: true` clip (three's LoopRepeat wraps at the clip end, so the range would be silently ignored) and on the `death` clip (the controller seeks a held one-shot, and the mixer running past the range end would judder). Trim such a clip in the pipeline instead. Processing is deterministic (same source → same bytes).
 
 **Validation** (the command exits non-zero and writes nothing for a failing character):
 - source folder: the id matches `c<N>_<slug>`, a skinned `VisualDef` with that id exists, exactly one `.glb`, `provenance.json` with every field and `id`/`source` matching; every skinned `VisualDef` has a folder
@@ -95,7 +95,8 @@ At runtime — *as built (M8)*, `packages/visuals` (`@arena/visuals`, client-onl
 
   It returns a base clip `{ role, clip, timeScale, time? }` and an action `{ key, seq, clip, time, timeScale, layer } | null`.
 - **Priority:** death > action active at `nowTick` > dash > hit > locomotion.
-  - **Locomotion:** standing (speed ≤ 0.05 u/s) → `idle`; below `walkBelow × moveSpeed` → `walk`; else `run`. For `run`/`walk`, `ClipMeta.speed` is the clip's natural ground speed, so `timeScale = speed / meta.speed`. A missing `walk` falls back to `run` (and back).
+  - **Locomotion:** standing (speed ≤ 0.05 u/s) → `idle`; otherwise `run`. A visual may set the optional `walkBelow`: below `walkBelow × moveSpeed` → `walk` (absent = no walk role, one clip at every speed; *as built (M8.1)*, Innae has none). For `run`/`walk`, `ClipMeta.speed` is the clip's natural ground speed, so `timeScale = min(speed / meta.speed, meta.maxTimeScale)` (`maxTimeScale` ≥ 1, optional cap). A missing `walk` falls back to `run` (and back).
+  - **Measured stride (M8.1):** Innae's `run` is the `Walking` clip sped up to her ground speed so the feet stay planted. Loop clips are in place (hips X/Z pinned), so the natural speed is read off the feet: `measureStrideSpeed(root, clip, SKELETON_FAMILIES[family].feet)` samples one cycle at 60 Hz in the model root's space and divides the planted feet's backward travel along +Z by their planted time (planted = within 10 % of the foot's height range above its lowest point). `c1_innae.clips.run.speed` = 1.41 u/s (cap 2.5, so her move speed 4 plays at 2.5×, a capped stride); a guard test in `tools/model-pipeline` re-measures the processed GLB and fails when the data drifts > 10 %. The dev gallery lists the measured speed and the timeScale at the unit's move speed. `SKELETON_FAMILIES` (`packages/shared/src/data/visuals/families.ts`) also holds each family's `upperBodyRoot`.
   - **Dash** without an action over it: `run`, never slower than its natural speed.
   - **Hit:** only while standing with no action and no dash. It plays its `range` once; the controller latches it until the range ends or the unit moves, acts or dies.
   - **Death:** seeks to `nowTick − deadSinceTick` (clamped to its end), or plays from its start when the tick is unknown, and holds the last frame.
@@ -120,7 +121,7 @@ At runtime — *as built (M8)*, `packages/visuals` (`@arena/visuals`, client-onl
 
 **Design (target), of which the above is the first slice:**
 - **`AnimationController`:** one per hero or boss view. It wraps an `AnimationMixer` and maps state to clips in three layers:
-  - **locomotion:** `idle`/`run`. `run`'s `timeScale` follows the interpolated speed.
+  - **locomotion:** `idle`/`run` (optionally `walk`). The ground-fitted `timeScale` follows the interpolated speed, capped by `maxTimeScale`.
   - **action:** `attack`/`cast`/`castChannel`, played full-body while standing. While moving, an upper-body variant plays: built at load by filtering the clip's tracks to the spine and up.
   - **reaction:** `hit` (additive), `stun` (loop), `death`.
 
@@ -157,9 +158,16 @@ At runtime — *as built (M8)*, `packages/visuals` (`@arena/visuals`, client-onl
 - **Dash:** while a `dashView` exists, `{ startTick, durationTicks }` with `startTick` = the dash's first moving tick and `durationTicks = |pose when the view first appears → (toX, toY)| / speed × TICK_RATE`, kept for that dash. The pose is the drawn one (remote: interpolated, still before the dash; own: predicted, possibly a step into it).
 - **Death:** `deadSinceTick` = the clock on the first frame `dead` is seen. A unit already dead on its first frame (late join, reconnect) gets `now − LATE_DEATH_TICKS` (60 s), so the fall is not replayed and the last frame shows. A dead skinned unit stays drawn (no ring, no bars); a dead placeholder is hidden.
 - **Hurt:** the hp dropped since the unit's previous frame.
-- **Facing:** the body root takes `facingToRotationY(facing)` (the own hero: predicted facing; others: synced `facing`), and the model's inner group adds `yawOffset`, so a model facing +Z in its own space looks along the sim facing.
+- **Facing:** the body root takes `facingToRotationY(shown)`, where `shown` is the unit's facing smoothed towards the sim one (the own hero: predicted facing; others: synced `facing`) by `FacingSmoother`/`stepYaw` in `UnitViews.setPose` (*as built, M8.1*): an exponential, frame-rate-independent turn the short way round, `halfLife = turnTime / log2(180 / 2)` so a 180 degree turn settles within 2 degrees after the visual's `turnTime` (default 0.15 s); it snaps on first sight, dash start, respawn or a position jump beyond `SNAP_DISTANCE`. Dash start and respawn come from `PoseEventTracker` (`render/poseEvents.ts`), which observes every unit once per frame whatever its body kind (a placeholder hero dashes too); each event is true for that frame only, and `AnimInputs.build` reads its `dashStarted` for the dash duration. Visual only: the sim facing is unchanged. The model's inner group adds `yawOffset`, so a model facing +Z in its own space looks along the sim facing.
 - **Opacity:** untargetable units use `applyFade` on the unit's own material (0.5).
 - **Lifecycle:** the roster's skinned visuals are preloaded and GPU-warmed at startup (`UnitViews.preload`, `createModelWarmer`: texture upload, `compileAsync`, then one real few-pixel draw per program, materials kept so the programs stay cached); placeholder until the template is loaded and warmed; a removed unit never attaches; a failed load keeps the placeholder (warned once per visual id); `remove` disposes the controller and the unit's material and bone texture; WebGL context loss disposes every skinned model, and restore re-instantiates them from the cached templates.
+
+### Dev model gallery (as built, M8)
+`apps/client/dev/models.html` + `apps/client/src/dev/modelGallery.ts` (pure list model in `galleryModel.ts`, unit-tested). It is a Vite dev-server page only: open **http://localhost:5173/dev/models.html** while `npm run dev` runs. `vite build` bundles only `index.html`, so the page and its code are not in `dist` (checked in M8).
+- Lists every skinned visual of `VISUAL_DEFS` (a select) and one button per clip role and per action, attack variants expanded (`attack 1`, `attack 2`). It loads the model with the same `loadUnitModel`/`instantiate` as the game and drives a plain `AnimationMixer`: a clip plays over its data `range` (or the whole clip with the checkbox) and loops or holds at its end.
+- A **timeScale** slider (raw; in the game `fit`/`speed` rescale it), and a **scrubber** showing the clip's length, the played range (blue) and the **hitTime** (yellow marker, flashes as the playhead crosses it).
+- Axes and a red arrow along the sim facing (+x): the model must look along the arrow, which is how `yawOffset` is checked. A view-yaw slider turns the camera.
+- Purpose: tune `hitTime`, `range`, `yawOffset` and `scale` in `packages/shared/src/data/visuals/<id>.ts` by eye.
 
 ## Other view systems
 - **TelegraphSystem:** ground decals from `castStarted.telegraph` that fill over `castEndsAt` (enemy red, ally team colour).
@@ -185,7 +193,8 @@ At runtime — *as built (M8)*, `packages/visuals` (`@arena/visuals`, client-onl
 - **Resume:** seeking an action to `now − startedAt` gives the same pose as playing it from the start.
 - **`CrowdAnimator`:** the texture row/column for (clip, time) is correct, and loop wrap and clamp behave at clip ends.
 - **Pipeline validation script** runs on every GLB and clip pack in CI: bones, clip set, `hitTime`, budgets.
-- **Visual smoke** (Playwright screenshot) of the dev gallery page `/dev/models`, showing every model with every clip, for reviewing generated assets side by side.
+- **Visual smoke** (Playwright, `e2e/model.spec.ts`) of the dev gallery page `/dev/models.html`: it lists `c1_innae` with every role and action button, plays a clip and screenshots it. `galleryModel.test.ts` unit-tests the clip list.
+- **In-game e2e** (`e2e/model.spec.ts`, desktop + Pixel 7 landscape, `?sandbox=1&hero=unit.innae`): skinned body, run/idle, attack, `cast.Q` and death through `__debug.unitAnim`, plus draw calls <= placeholder hero + 2 and a measured fps. M8.1 cases: while walking `unitAnim` reports `clip` `Walking` and `timeScale` <= `maxTimeScale`; a reversal sampled every animation frame through `__debug.unitYaw` has every frame's turn within the ease's analytic bound for that frame length (a 180 degree turn exceeds 90 degrees in one frame above ~23 ms at `turnTime` 0.15 s), no overshoot, settles within 5 degrees of its target within 250 ms and stays there; after a Q the shown yaw is within 5 degrees of the dash heading on the first frame the hero has moved.
 
 ## Open questions
 - **Non-humanoid rigs:** Meshy's quadruped/custom rigs or hand rigging in Blender? Decide on the first drone or beast creep.

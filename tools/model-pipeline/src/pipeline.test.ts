@@ -4,8 +4,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Document, Node } from '@gltf-transform/core';
 import { visualDef, type ClipMeta, type SkinnedVisual } from '@arena/shared';
+import { naturalGroundSpeed } from '@arena/visuals';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder as ThreeMeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { readGlb, processCharacter } from './process';
+import { createIO, readGlb, processCharacter } from './process';
 import { validateCharacter, validateSource } from './validate';
 
 const SOURCE_DIR = fileURLToPath(new URL('../../../assets/models/characters/c1_innae', import.meta.url));
@@ -173,4 +176,35 @@ describe('validateSource', () => {
     const errors = await validateSource(dir);
     expect(errors.some((e) => /c9_nobody/.test(e) && /VisualDef/.test(e))).toBe(true);
   });
+});
+
+/**
+ * The processed bytes as three loads them in the client (GLTFLoader + MeshoptDecoder). Image decoding (WebP) does not
+ * exist in Node, so the textures are dropped from a copy of the document before it is written: the geometry, skin and
+ * clips are exactly the shipped ones.
+ */
+async function loadWithThree(glb: Uint8Array): Promise<{ scene: import('three').Object3D; animations: import('three').AnimationClip[] }> {
+  const io = await createIO();
+  const copy = await io.readBinary(glb);
+  for (const t of copy.getRoot().listTextures()) t.dispose();
+  const bare = await io.writeBinary(copy);
+  const buffer = bare.buffer.slice(bare.byteOffset, bare.byteOffset + bare.byteLength) as ArrayBuffer;
+  return new Promise((resolve, reject) => {
+    new GLTFLoader().setMeshoptDecoder(ThreeMeshoptDecoder).parse(buffer, '', (g) => resolve({ scene: g.scene, animations: g.animations }), reject);
+  });
+}
+
+describe('locomotion stride (c1_innae)', () => {
+  it('the data run.speed matches the Walking clip measured on the processed GLB within 10 %', async () => {
+    const run = INNAE_VISUAL.clips.run;
+    expect(run?.clip).toBe('Walking');
+    const gltf = await loadWithThree(bytes);
+    const clip = gltf.animations.find((c) => c.name === run!.clip);
+    expect(clip).toBeDefined();
+    const measured = naturalGroundSpeed(INNAE_VISUAL, gltf.scene, clip!);
+    expect(measured).not.toBeNull();
+    console.info(`Walking natural speed: ${measured}`);
+    expect(run!.speed).toBeGreaterThan(0);
+    expect(Math.abs(run!.speed! - measured!) / measured!).toBeLessThanOrEqual(0.1);
+  }, 60_000);
 });

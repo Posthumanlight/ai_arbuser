@@ -1,4 +1,4 @@
-export { CROSSFADE_SECONDS, STANDING_SPEED, decide, playSpan, type AnimDecision, type AnimInput } from './animationCore';
+export { CROSSFADE_SECONDS, STANDING_SPEED, decide, groundTimeScale, playSpan, type AnimDecision, type AnimInput } from './animationCore';
 export {
   AnimationController,
   SEEK_TOLERANCE_SECONDS,
@@ -18,4 +18,6 @@ export {
   type UnitModel,
   type UnitModelTemplate,
 } from './loadUnitModel';
+export { STRIDE_SAMPLE_HZ, PLANTED_BAND, measureStrideSpeed, naturalGroundSpeed } from './strideSpeed';
+export { TURN_SETTLE_DEGREES, stepYaw, wrapAngle } from './yaw';
 export { UPPER_BODY_ROOT, upperBodyClip } from './upperBody';

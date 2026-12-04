@@ -55,20 +55,27 @@ test.describe('match (desktop)', () => {
 
   test('two teams in one match never see each other', async ({ browser }) => {
     test.setTimeout(60_000);
-    const a = await (await browser.newContext()).newPage();
-    const b = await (await browser.newContext()).newPage();
-    await joinLobby(a, 1, false);
-    await expect(a.getByTestId('lobby-slot-0')).toContainText('You', { timeout: 10_000 });
-    await joinLobby(b, 2, false);
-    await expect(b.getByTestId('lobby-slot-3')).toContainText('You', { timeout: 10_000 });
-    await a.getByTestId('lobby-start').click();
-    await expect.poll(() => phase(a), { timeout: 8_000 }).toBe('prep');
-    await expect.poll(() => phase(b), { timeout: 8_000 }).toBe('prep');
-    await debugSend(b, 'debug:spawnChasers', { n: 5 });
-    await expect.poll(async () => (await units(b)).filter((u) => u.team === 'enemies').length, { timeout: 5_000 }).toBeGreaterThan(0).catch(() => test.skip(true, SKIP_MSG));
-    expect((await units(a)).filter((u) => u.team !== 'team1')).toEqual([]);
-    expect((await units(b)).filter((u) => u.team === 'team1')).toEqual([]);
-    expect((await matchInfo(a))?.standings.map((s) => s.team).sort()).toEqual(['team1', 'team2']);
+    const ctxA = await browser.newContext();
+    const ctxB = await browser.newContext();
+    const a = await ctxA.newPage();
+    const b = await ctxB.newPage();
+    try {
+      await joinLobby(a, 1, false);
+      await expect(a.getByTestId('lobby-slot-0')).toContainText('You', { timeout: 10_000 });
+      await joinLobby(b, 2, false);
+      await expect(b.getByTestId('lobby-slot-3')).toContainText('You', { timeout: 10_000 });
+      await a.getByTestId('lobby-start').click();
+      await expect.poll(() => phase(a), { timeout: 8_000 }).toBe('prep');
+      await expect.poll(() => phase(b), { timeout: 8_000 }).toBe('prep');
+      await debugSend(b, 'debug:spawnChasers', { n: 5 });
+      await expect.poll(async () => (await units(b)).filter((u) => u.team === 'enemies').length, { timeout: 5_000 }).toBeGreaterThan(0).catch(() => test.skip(true, SKIP_MSG));
+      expect((await units(a)).filter((u) => u.team !== 'team1')).toEqual([]);
+      expect((await units(b)).filter((u) => u.team === 'team1')).toEqual([]);
+      expect((await matchInfo(a))?.standings.map((s) => s.team).sort()).toEqual(['team1', 'team2']);
+    } finally {
+      await ctxA.close();
+      await ctxB.close();
+    }
   });
 });
 

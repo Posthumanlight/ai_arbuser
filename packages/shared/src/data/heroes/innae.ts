@@ -33,7 +33,7 @@ export const INNAE_EVISCERATION: AbilityDef = {
       // `width` is the full width of the swept line: her radius + pad on each side.
       width: 2 * (RADIUS + Q_HIT_PAD),
       filter: { team: 'enemy' },
-      onPass: [{ type: 'damage', damageType: 'physical', amount: { base: 35, perLevel: 8, ratios: { attackDamage: 1 } } }],
+      onPass: [{ type: 'damage', damageType: 'physical', amount: { base: 35, perLevel: 8, ratios: { attackDamage: 1.25 } } }],
     },
   ],
 };
@@ -148,7 +148,7 @@ export const INNAE_UNIT: UnitDef = {
       attackSpeed: 0.85,
       attackRange: 1.4,
       critMultiplier: 1.75,
-      moveSpeed: 5,
+      moveSpeed: 4,
     },
     growth: { maxHp: 90, hpRegen: 0.3, attackDamage: 4, armor: 3.2, magicResist: 1.5 },
   },

@@ -16,11 +16,11 @@ import {
   type Object3D,
 } from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { visualDef, type SkinnedVisual } from '@arena/shared';
-import { AnimationController, buildTemplate, type AnimInput, type MixerLike, type UnitModelTemplate } from '@arena/visuals';
+import { DEFAULT_TURN_TIME, visualDef, type SkinnedVisual } from '@arena/shared';
+import { AnimationController, buildTemplate, stepYaw, type AnimInput, type MixerLike, type UnitModelTemplate } from '@arena/visuals';
 import { UNTARGETABLE_OPACITY } from './bodyViews';
 import { WARM_TIMEOUT_MS } from './SkinnedBodies';
-import { createUnitViews, type UnitViewsOptions } from './viewFactory';
+import { createUnitViews, turnTimeOf, type UnitViewsOptions } from './viewFactory';
 
 const INNAE = visualDef('c1_innae') as SkinnedVisual;
 
@@ -206,7 +206,7 @@ describe('viewFactory (unit views: one ring batch, a placeholder or a skinned bo
     v.add('h', 'c1_innae', 'own');
     await flush();
     const forward = (facing: number): Vector3 => {
-      v.setPose('h', 0, 0, facing);
+      v.setPose('h', 0, 0, facing, true);
       const root = v.skinned.rootOf('h')!;
       root.updateMatrixWorld(true);
       const mesh = v.skinned.modelOf('h')!.mesh;
@@ -232,7 +232,7 @@ describe('viewFactory (unit views: one ring batch, a placeholder or a skinned bo
     v.update(0.016);
     expect(v.rings.isShown('h')).toBe(false);
     expect(v.skinned.rootOf('h')!.visible).toBe(true);
-    expect(v.debugOf('h')).toEqual({ kind: 'skinned', role: 'death', action: null });
+    expect(v.debugOf('h')).toMatchObject({ kind: 'skinned', role: 'death', action: null, clip: expect.any(String) });
 
     v.setOpacity('h', UNTARGETABLE_OPACITY);
     expect(v.skinned.modelOf('h')!.material.opacity).toBeCloseTo(UNTARGETABLE_OPACITY, 6);
@@ -276,6 +276,76 @@ describe('viewFactory (unit views: one ring batch, a placeholder or a skinned bo
     expect(v.kindOf('h')).toBe('skinned');
     expect(mixers).toHaveLength(2);
     v.dispose();
+  });
+
+  describe('smoothed facing (visual yaw only)', () => {
+    const spies = (v: ReturnType<typeof views>) => {
+      const ph = vi.spyOn(v.placeholders, 'setPose');
+      const sk = vi.spyOn(v.skinned, 'setPose');
+      return { ph, sk, last: (s: typeof ph) => s.mock.calls[s.mock.calls.length - 1]![3] };
+    };
+
+    it('the first pose shows the target facing, later poses ease, both bodies get the same yaw', () => {
+      const v = views(new Scene(), { load: () => new Promise(() => {}) });
+      v.add('u', 'placeholder.unit', 'ally');
+      const s = spies(v);
+      v.beginFrame(0.016);
+      v.setPose('u', 0, 0, 0);
+      expect(s.last(s.ph)).toBe(0);
+      v.beginFrame(0.016);
+      v.setPose('u', 0, 0, 3);
+      const y = s.last(s.ph);
+      expect(y).toBeGreaterThan(0);
+      expect(y).toBeLessThan(3);
+      expect(s.last(s.sk)).toBe(y);
+      v.dispose();
+    });
+
+    it('a position jump beyond SNAP_DISTANCE and an explicit snap show the target at once', () => {
+      const v = views(new Scene(), { load: () => new Promise(() => {}) });
+      v.add('u', 'placeholder.unit', 'ally');
+      const s = spies(v);
+      v.beginFrame(0.016);
+      v.setPose('u', 0, 0, 0);
+      v.beginFrame(0.016);
+      v.setPose('u', 50, 0, 2);
+      expect(s.last(s.ph)).toBe(2);
+      v.beginFrame(0.016);
+      v.setPose('u', 50, 0, -2, true);
+      expect(s.last(s.ph)).toBe(-2);
+      v.dispose();
+    });
+
+    it("a visual's turnTime is used (turnTimeOf), else DEFAULT_TURN_TIME", () => {
+      expect(turnTimeOf({ id: 'p', kind: 'placeholder', body: 0, turnTime: 0.4 })).toBe(0.4);
+      expect(turnTimeOf(visualDef('placeholder.unit'))).toBe(DEFAULT_TURN_TIME);
+      expect(turnTimeOf(undefined)).toBe(DEFAULT_TURN_TIME);
+      const v = views(new Scene(), { load: () => new Promise(() => {}) });
+      v.add('u', 'placeholder.unit', 'ally');
+      const s = spies(v);
+      v.beginFrame(0.05);
+      v.setPose('u', 0, 0, 0);
+      v.beginFrame(0.05);
+      v.setPose('u', 0, 0, 3);
+      expect(s.last(s.ph)).toBeCloseTo(stepYaw(0, 3, 0.05, DEFAULT_TURN_TIME), 9);
+      v.dispose();
+    });
+
+    it('remove then re-add starts fresh (first pose = target)', () => {
+      const v = views(new Scene(), { load: () => new Promise(() => {}) });
+      v.add('u', 'placeholder.unit', 'ally');
+      const s = spies(v);
+      v.beginFrame(0.016);
+      v.setPose('u', 0, 0, 0);
+      v.remove('u');
+      v.add('u', 'placeholder.unit', 'ally');
+      v.beginFrame(0.016);
+      v.setPose('u', 0, 0, 2.5);
+      expect(s.last(s.ph)).toBe(2.5);
+      expect(v.yawOf('u')).toEqual({ shown: 2.5, target: 2.5 });
+      expect(v.yawOf('missing')).toBeNull();
+      v.dispose();
+    });
   });
 
   describe('first-load hitch (warm-up and preload)', () => {

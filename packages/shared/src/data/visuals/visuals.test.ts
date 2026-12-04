@@ -64,8 +64,30 @@ describe('registry visual rules', () => {
     expect(() => build([withClips({ ...INNAE_VISUAL.clips, hit: { clip: 'G', loop: false, range: [-1, 1] } })])).toThrow(/range/);
   });
 
+  it('rejects a range on a looping clip (three wraps a loop at the clip end, so the range would be ignored)', () => {
+    expect(() => build([withClips({ ...INNAE_VISUAL.clips, idle: { ...INNAE_VISUAL.clips.idle!, loop: true, range: [0.2, 1] } })])).toThrow(/loop.*range|range.*loop/);
+    expect(() => build([withClips(INNAE_VISUAL.clips, { 'cast.E': { clip: 'Skill_01', loop: true, range: [0.2, 1] } })])).toThrow(/loop.*range|range.*loop/);
+    expect(() => build([withClips({ ...INNAE_VISUAL.clips, idle: { ...INNAE_VISUAL.clips.idle!, loop: true } })])).not.toThrow();
+  });
+
+  it('rejects a range on the death clip (the controller seeks the held pose and would judder)', () => {
+    expect(() => build([withClips({ ...INNAE_VISUAL.clips, death: { ...INNAE_VISUAL.clips.death!, range: [0, 1] } })])).toThrow(/death.*range/);
+  });
+
+  it('rejects a maxTimeScale below 1', () => {
+    expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...INNAE_VISUAL.clips.run!, maxTimeScale: 0.5 } })])).toThrow(/maxTimeScale/);
+    expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...INNAE_VISUAL.clips.run!, maxTimeScale: 1 } })])).not.toThrow();
+  });
+
   it('rejects a hitTime that is not a finite non-negative number, and a bad scale', () => {
     expect(() => build([withClips({ ...INNAE_VISUAL.clips, attack: { ...INNAE_VISUAL.clips.attack!, hitTime: -1 } })])).toThrow(/hitTime/);
     expect(() => build([skinned({ scale: 0 })])).toThrow(/scale/);
+  });
+
+  it('rejects a turnTime that is not positive, on either visual kind', () => {
+    expect(() => build([skinned({ turnTime: 0 })])).toThrow(/turnTime/);
+    expect(() => build([skinned({ turnTime: Number.NaN })])).toThrow(/turnTime/);
+    expect(() => build([{ id: 'placeholder.unit', kind: 'placeholder', body: 0, turnTime: 0 }], 'placeholder.unit')).toThrow(/turnTime/);
+    expect(() => build([skinned({ turnTime: 0.2 })])).not.toThrow();
   });
 });

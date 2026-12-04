@@ -63,7 +63,8 @@ interface Track {
  * - **Hit:** a flinch, once started, plays its range to the end while the unit stays idle.
  */
 export class AnimationController {
-  readonly debug: { role: ClipRole | null; action: ActionKey | null } = { role: null, action: null };
+  /** DEV/e2e: what the last `update` decided: the base role and its clip and tempo, and the action. */
+  readonly debug: { role: ClipRole | null; action: ActionKey | null; clip: string | null; timeScale: number | null } = { role: null, action: null, clip: null, timeScale: null };
   private readonly mixer: MixerLike;
   private full: Track | null = null;
   private upper: Track | null = null;
@@ -100,6 +101,8 @@ export class AnimationController {
     else this.setUpper(null);
 
     this.debug.role = base.role;
+    this.debug.clip = base.clip;
+    this.debug.timeScale = base.timeScale;
     this.debug.action = act?.key ?? null;
     this.mixer.update(dt);
     if (this.hit) this.hit.left -= dt;

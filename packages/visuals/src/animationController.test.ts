@@ -134,7 +134,7 @@ describe('AnimationController (fake mixer)', () => {
     ctl.update(input(), DT);
     expect(mixer.named('Idle').playing).toBe(true);
     expect(mixer.named('Idle').loop).toBe(LoopRepeat);
-    expect(ctl.debug).toEqual({ role: 'idle', action: null });
+    expect(ctl.debug).toEqual({ role: 'idle', action: null, clip: 'Idle', timeScale: 1 }); // clip and tempo too (the e2e reads them)
     mixer.log.length = 0;
     ctl.update(input({ speed: 7.5 }), DT);
     expect(CROSSFADE_SECONDS).toBe(0.1);
@@ -157,7 +157,7 @@ describe('AnimationController (fake mixer)', () => {
     mixer.log.length = 0;
     ctl.update(input({ dead: true, action: { kind: 'attack', seq: 1, startTick: 100, hitTick: 104 } }), DT);
     expect(mixer.log.filter((l) => l.startsWith('crossFade') || l.startsWith('reset'))).toEqual([]);
-    expect(ctl.debug).toEqual({ role: 'death', action: null });
+    expect(ctl.debug).toMatchObject({ role: 'death', action: null });
   });
 
   it('death seeks to the time since the death tick (a reconnect shows the fallen pose)', () => {
@@ -177,7 +177,7 @@ describe('AnimationController (fake mixer)', () => {
     expect(slash.timeScale).toBeCloseTo(0.5 / 0.3, 9);
     expect(slash.clampWhenFinished).toBe(true);
     expect(slash.time).toBeCloseTo((1 / TICK_RATE) * slash.timeScale + DT * slash.timeScale, 9);
-    expect(ctl.debug).toEqual({ role: 'idle', action: 'attack' });
+    expect(ctl.debug).toMatchObject({ role: 'idle', action: 'attack' });
     // The next swing (seq 1) is the other variant.
     mixer.log.length = 0;
     ctl.update(input({ nowTick: 120, action: { kind: 'attack', seq: 1, startTick: 120, hitTick: 126 } }), DT);
@@ -218,7 +218,7 @@ describe('AnimationController (fake mixer)', () => {
     expect(upper.weight).toBeGreaterThan(1);
     expect(upper.clampWhenFinished).toBe(true);
     expect(mixer.named('Run').playing).toBe(true);
-    expect(ctl.debug).toEqual({ role: 'run', action: 'cast.R' });
+    expect(ctl.debug).toMatchObject({ role: 'run', action: 'cast.R' });
     mixer.log.length = 0;
     ctl.update(input({ speed: 5, nowTick: 200, action }), DT);
     expect(mixer.log).toContain('fadeOut Spell.upper 0.1');
@@ -288,7 +288,7 @@ describe('AnimationController (three AnimationMixer)', () => {
     expect(spine.quaternion.angleTo(rot(X, 0.5))).toBeLessThan(1e-3);
     const action = { kind: 'cast' as const, slot: 'R' as const, seq: 1, startTick: tick, hitTick: tick };
     step({ action }, 30);
-    expect(ctl.debug).toEqual({ role: 'run', action: 'cast.R' });
+    expect(ctl.debug).toMatchObject({ role: 'run', action: 'cast.R' });
     expect(spine.quaternion.angleTo(rot(Z, 1))).toBeLessThan(0.05);
     expect(leg.quaternion.angleTo(rot(X, 1))).toBeLessThan(1e-3);
     ctl.dispose();

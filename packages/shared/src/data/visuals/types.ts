@@ -1,4 +1,5 @@
 import type { AbilitySlot } from '../../sim/abilities/types';
+import type { SkeletonFamily } from './families';
 
 /** A hero slot that can be cast (every ability slot but the passive P). */
 export type CastableSlot = Exclude<AbilitySlot, 'P'>;
@@ -32,6 +33,8 @@ export interface ClipMeta {
    * clip's natural ground speed in units/s: the controller plays them at `timeScale = speed / this`.
    */
   readonly speed?: number;
+  /** Locomotion roles only: cap on the `speed / clip speed` time scale (>= 1), so a fast unit never plays a blur. */
+  readonly maxTimeScale?: number;
   /** Alternative clips cycled per use (basic attacks); `clip` is the first. */
   readonly variants?: readonly string[];
   /** `hitTime` per variant clip name, for variants whose blow lands at another second than `hitTime`. */
@@ -43,7 +46,12 @@ export interface PlaceholderVisual {
   readonly id: string;
   readonly kind: 'placeholder';
   readonly body: number;
+  /** Seconds a 180 degree turn of the model takes to settle; absent = `DEFAULT_TURN_TIME`. */
+  readonly turnTime?: number;
 }
+
+/** Visual yaw smoothing: seconds for a 180 degree turn to settle (snappy; the sim facing itself is unchanged). */
+export const DEFAULT_TURN_TIME = 0.15;
 
 /** A skinned GLB (`models/characters/<id>.glb`) animated with library clips chosen by code. */
 export interface SkinnedVisual {
@@ -51,15 +59,17 @@ export interface SkinnedVisual {
   readonly kind: 'skinned';
   /** Served model path, `characterModelPath(id)`. */
   readonly model: string;
-  readonly family: 'humanoid';
+  readonly family: SkeletonFamily;
   /** Uniform scale from model units to world units. */
   readonly scale: number;
   /** Extra yaw (radians) so the model's forward axis follows the sim facing. */
   readonly yawOffset: number;
+  /** Seconds a 180 degree turn of the model takes to settle; absent = `DEFAULT_TURN_TIME`. */
+  readonly turnTime?: number;
   /** Tint of the placeholder shown until the model loads. */
   readonly placeholderBody: number;
-  /** Speed (units/s) below which `walk` replaces `run`. */
-  readonly walkBelow: number;
+  /** Optional: fraction of the unit's moveSpeed below which `walk` replaces `run` (e.g. 0.4 = 40%). Absent = one locomotion clip (`run`) scaled to the ground speed. */
+  readonly walkBelow?: number;
   readonly clips: Partial<Record<ClipRole, ClipMeta>>;
   readonly actions: Partial<Record<ActionKey, ClipMeta>>;
 }

@@ -10,7 +10,7 @@
 >   - R *Blood Hunt*
 > - Every mechanic she needs is a generic system any later hero can reuse.
 >
-> PvP team fights move to M9 (M8 is the match map, see [m8-map.md](m8-map.md)).
+> PvP team fights move to M10 (M8 is the Innae model, M9 the match map, see [m9-map.md](m9-map.md)).
 >
 > Design sources: [heroes.md](../design/heroes.md), [abilities.md](../architecture/systems/abilities.md), [status-effects.md](../architecture/systems/status-effects.md), [combat.md](../architecture/systems/combat.md), [movement.md](../architecture/systems/movement.md).
 > Task plan: [2026-12-01-m7-innae.md](../superpowers/plans/2026-12-01-m7-innae.md).
@@ -122,4 +122,4 @@ Built as specified: mana is gone (ADR 0014), Innae is pickable in the lobby and 
 
 **Follow-ups:**
 - Q's hit area is the swept rectangle with no end cap: a body whose centre is just beyond the dash's end is missed (aim at the centre).
-- PvP team fights are M9; M8 is the match map ([m8-map.md](m8-map.md)).
+- PvP team fights are M10; M8 is the Innae model and M9 the match map ([m9-map.md](m9-map.md)).

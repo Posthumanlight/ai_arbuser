@@ -44,8 +44,24 @@ export function setAction(world: World, e: EntityId, kind: ActionKind, slot: num
   v.hitTick = hitTick;
 }
 
-/** Ends the action view (a cancelled windup, death). Keeps `seq`. */
+/** Ends the action view whatever its kind (death). Keeps `seq`. */
 export function clearAction(world: World, e: EntityId): void {
   const v = world.get(e, ActionView);
   if (v) v.action = ACTION_NONE;
+}
+
+/** Ends the view only if it holds an attack (a cancelled windup): a cast view is left alone. Keeps `seq`. */
+export function clearAttackAction(world: World, e: EntityId): void {
+  const v = world.get(e, ActionView);
+  if (v && v.action === ACTION_ATTACK) v.action = ACTION_NONE;
+}
+
+/**
+ * A swing starts: like `setAction` for an attack, except it never overwrites a cast set in this same tick
+ * (the cast is the more informative clip); a swing on a later tick replaces a cast (newest action wins).
+ */
+export function setAttackAction(world: World, e: EntityId, tick: number, startTick: number, hitTick: number): void {
+  const v = world.get(e, ActionView);
+  if (v && v.action === ACTION_CAST && v.startTick === tick) return;
+  setAction(world, e, ACTION_ATTACK, 0, startTick, hitTick);
 }

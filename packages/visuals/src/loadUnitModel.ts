@@ -1,6 +1,6 @@
 import { Box3, Group, Mesh, MeshLambertMaterial, SkinnedMesh, Texture, type AnimationClip, type Material, type Object3D } from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import type { ClipMeta, SkinnedVisual } from '@arena/shared';
+import { SKELETON_FAMILIES, type ClipMeta, type SkinnedVisual } from '@arena/shared';
 import { upperBodyClip } from './upperBody';
 
 /** What a loaded GLB gives (GLTFLoader's `{ scene, animations }`). */
@@ -97,7 +97,7 @@ export function buildTemplate(def: SkinnedVisual, gltf: GltfLike): UnitModelTemp
   for (const meta of upperMetas(def)) {
     for (const name of meta.variants ?? [meta.clip]) {
       const clip = clips.get(name);
-      const upper = clip && !upperClips.has(name) ? upperBodyClip(clip, scene) : null;
+      const upper = clip && !upperClips.has(name) ? upperBodyClip(clip, scene, SKELETON_FAMILIES[def.family].upperBodyRoot) : null;
       if (upper) upperClips.set(name, upper);
     }
   }

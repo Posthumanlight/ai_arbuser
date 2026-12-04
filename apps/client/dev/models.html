@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Arena — model gallery (dev)</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #1b1d22; color: #dfe3ea; font: 14px system-ui, sans-serif; }
+      #gallery { position: fixed; inset: 0; display: flex; }
+      #view { flex: 1; min-width: 0; position: relative; }
+      #view canvas { display: block; width: 100%; height: 100%; }
+      #panel { width: 300px; overflow-y: auto; padding: 8px 12px; box-sizing: border-box; background: #23262d; border-left: 1px solid #3a3f4a; }
+      h1 { font-size: 15px; margin: 4px 0 8px; }
+      h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #8f97a6; margin: 12px 0 4px; }
+      .row { display: flex; flex-wrap: wrap; gap: 6px; }
+      button, select { min-height: 44px; padding: 0 10px; border-radius: 6px; border: 1px solid #4a5060; background: #2f3440; color: inherit; font: inherit; }
+      button.on { background: #9e1f3c; border-color: #d94a6c; }
+      label.opt { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+      input[type=range] { flex: 1; min-height: 44px; }
+      #scrub { position: relative; height: 28px; background: #14161a; border-radius: 4px; margin: 6px 0; }
+      #scrub .range { position: absolute; top: 0; bottom: 0; background: #3b5b8a; opacity: .7; }
+      #scrub .hit { position: absolute; top: -3px; bottom: -3px; width: 3px; background: #ffd24a; }
+      #scrub .hit.flash { background: #fff; box-shadow: 0 0 8px #fff; }
+      #scrub .head { position: absolute; top: 0; bottom: 0; width: 2px; background: #6cf; }
+      #info, #loco { font: 12px ui-monospace, monospace; color: #aab2c0; white-space: pre-wrap; }
+      @media (max-width: 700px) { #gallery { flex-direction: column; } #panel { width: auto; height: 50%; border-left: 0; border-top: 1px solid #3a3f4a; } }
+    </style>
+  </head>
+  <body>
+    <div id="gallery">
+      <div id="view"></div>
+      <div id="panel" data-testid="gallery-panel"></div>
+    </div>
+    <script type="module" src="/src/dev/modelGallery.ts"></script>
+  </body>
+</html>

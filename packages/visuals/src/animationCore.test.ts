@@ -108,6 +108,35 @@ describe('decide: locomotion', () => {
     const noWalk: SkinnedVisual = { ...DEF, clips: { ...DEF.clips, walk: undefined } };
     expect(decide(noWalk, DURATIONS, base({ speed: 1 })).base.role).toBe('run');
   });
+
+  describe('without walkBelow (one locomotion clip)', () => {
+    const { walkBelow: _w, ...rest } = DEF;
+    const ONE: SkinnedVisual = { ...rest, clips: { ...DEF.clips, run: { clip: 'Run', loop: true, speed: 2, maxTimeScale: 2.5 } } };
+    const at = (speed: number, over: Partial<AnimInput> = {}) => decide(ONE, DURATIONS, base({ speed, ...over })).base;
+
+    it('every moving speed is the run role (no walk flip, even with a walk clip in the data)', () => {
+      for (const s of [0.5, 1.5, 4]) expect(at(s).role).toBe('run');
+    });
+
+    it('timeScale = speed / run.speed below the cap, maxTimeScale above it', () => {
+      expect(at(1.5).timeScale).toBeCloseTo(0.75, 9);
+      expect(at(4).timeScale).toBeCloseTo(2, 9);
+      expect(at(8).timeScale).toBe(2.5);
+    });
+
+    it('speed 0 idles with a finite timeScale', () => {
+      const b = at(0);
+      expect(b.role).toBe('idle');
+      expect(Number.isFinite(b.timeScale)).toBe(true);
+    });
+
+    it('a dash plays run at >= 1x', () => {
+      const dash = { startTick: 100, durationTicks: 10 };
+      expect(at(0.5, { dash })).toMatchObject({ role: 'run' });
+      expect(at(0.5, { dash }).timeScale).toBeGreaterThanOrEqual(1);
+      expect(at(0, { dash }).timeScale).toBeGreaterThanOrEqual(1);
+    });
+  });
 });
 
 describe('decide: attack timing', () => {

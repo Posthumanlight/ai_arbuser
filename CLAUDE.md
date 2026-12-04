@@ -30,7 +30,8 @@ License is currently GPL-3 (owner decision pending).
 
 ## Layout (M1 built; *planned* parts marked)
 ```
-apps/client/        Vite + Three.js: render/, input/, net/ (mirror, interpolation, intent sender), debug/
+apps/client/        Vite + Three.js: render/ (unit views, skinned bodies), input/, net/ (mirror, interpolation, intent sender), debug/;
+                    dev/models.html + src/dev/ = the dev-only model gallery (serve mode only, not in the build)
 apps/server/        Colyseus: match/ (MatchRoom, createMatch), sync/ (runtime Schema + SyncAdapter)
 packages/shared/    Pure game code (NO three/colyseus/DOM/node imports — ESLint-enforced)
   src/ecs/          World, components, queries
@@ -40,6 +41,8 @@ packages/shared/    Pure game code (NO three/colyseus/DOM/node imports — ESLin
   src/testing/      createTestWorld (same composition root as the server)
 packages/visuals/   Client-only (@arena/visuals; three + @arena/shared only, ESLint-enforced): skinned GLB loader (loadUnitModel/instantiate),
                     pure decide() + AnimationController, upper-body clips, the one hashed-alpha fade; *planned*: clip packs, crowd animator, VFX
+tools/model-pipeline/ `npm run assets`: assets/models/characters/c<N>_<slug>/ -> apps/client/public/models/characters/<id>.glb (@gltf-transform)
+assets/             Source models + provenance.json + LICENSE-ASSETS.md (model assets are outside the code licence)
 e2e/                Playwright smoke (desktop + mobile landscape)
 docs/design/        Game rules — the *what* (match flow, heroes, progression, enemies, PvP team fights, controls)
 docs/architecture/  Code design — the *how* (ECS, tick pipeline, netcode, client, data, testing, systems/)
@@ -94,7 +97,7 @@ docs/adr/           Decision records — the *why*
 - **A wipe loses the wave, not the match**: the team's creeps are removed, it gets no round-clear reward, and its heroes revive at the next Prep. Heroes who die stay dead until the next Prep. Every team plays all 12 rounds.
 - **Team XP and team level per team** (uncapped, shared by the team's 3 heroes). There are no ability ranks: ability numbers are formulas over team level and stats, e.g. `damage = 5 × level + attackDamage` (ADR 0008). Gold is individual. The shop is open only between rounds.
 - PvE progress and PvP results award **team score**; teams are ranked 1st–4th at the end (players also see their own contribution). PvP gives rewards only and never weakens a team's PvE.
-- *As built (M6): lobby with team slots, the match loop Prep → chunked Wave → End, per-team level and score. PvP fights come in M9 (the PvP phase passes straight through; M8 is the match map).*
+- *As built (M6): lobby with team slots, the match loop Prep → chunked Wave → End, per-team level and score. PvP fights come in M10 (the PvP phase passes straight through; M8 is Innae's model, M9 the match map).*
 - Exact rules: [docs/design/match-flow.md](docs/design/match-flow.md). When code and docs disagree, ask.
 
 ### v1 scope
@@ -106,6 +109,8 @@ Out (don't build yet, but don't block): accounts, persistence, ranked, cosmetics
 - **Look:** stylized fantasy/sci-fi, low/mid-poly. Painterly palette textures (small atlases), toon/Lambert shading with rim light and emissive accents (runes, energy). Team-coloured ground rings under units. Blob shadows, not shadow maps, on mobile.
 - **Skinned models on standard skeletons** (ADR 0012, supersedes ADR 0007). Applies to every unit: heroes, bosses and creeps.
   - **Model:** a `SkinnedMesh` GLB generated in **Meshy.ai** and rigged with Meshy auto-rigging or **Mixamo**.
+  - **Naming:** a model lives in `assets/models/characters/c<N>_<slug>/` (`c1` = character 1; one `.glb` + `provenance.json`). The visual id is the folder name (`^c\d+_[a-z0-9]+$`) and the processed file is served at `models/characters/<id>.glb`. The single visual table is `VISUAL_DEFS` in `packages/shared/src/data/visuals`.
+  - **Dev gallery:** `npm run dev` then http://localhost:5173/dev/models.html plays every clip role and action of every skinned visual (timeScale slider, hitTime marker, facing axes) for tuning `hitTime`/`range`/`yawOffset`/`scale`.
   - **Post-processing:** bone names normalised (Mixamo names for humanoids, fingers dropped), decimated, meshopt/Draco-compressed.
   - **Provenance:** record the generator, prompt, rig tool and clip sources in `assets/<id>/provenance.json`.
   - **Weapons and VFX** attach to bone sockets.

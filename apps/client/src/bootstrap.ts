@@ -55,6 +55,7 @@ import { barFill } from './render/barMath';
 import { ResourceBars } from './render/ResourceBars';
 import { loadUnitModel } from '@arena/visuals';
 import { AnimInputs, animTicks, type AnimTicks } from './render/animInputs';
+import { PoseEventTracker } from './render/poseEvents';
 import { UNTARGETABLE_OPACITY } from './render/bodyViews';
 import type { UnitStyle } from './render/RingBatch';
 import { createUnitViews, type UnitAnimDebug } from './render/viewFactory';
@@ -102,6 +103,8 @@ declare global {
       send(type: string, message: unknown): void;
       /** A unit's body: placeholder or skinned, and for a skinned one its current clip role and action; null for an unknown id. */
       unitAnim(id: string): UnitAnimDebug | null;
+      /** A unit's drawn (smoothed) and target facing in radians; null for an unknown id. */
+      unitYaw(id: string): { shown: number; target: number } | null;
     };
   }
 }
@@ -139,6 +142,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   // The roster's skinned models load and warm up while the client connects, not in the middle of play.
   units.preload(HERO_DEFS.map((h) => h.visual));
   const anims = new AnimInputs();
+  const poseEvents = new PoseEventTracker();
   const ticks: AnimTicks = { own: 0, remote: 0 };
   // WebGL context loss (mobile tab switches): skinned bodies are freed and rebuilt from the cached templates.
   renderer.domElement.addEventListener('webglcontextlost', () => units.contextLost());
@@ -318,6 +322,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
       },
       send: (type, message) => debugSend?.(type, message),
       unitAnim: (id) => units.debugOf(id),
+      unitYaw: (id) => units.yawOf(id),
     };
   }
 
@@ -331,6 +336,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
   mirror.onRemove = (id) => {
     units.remove(id);
     anims.forget(id);
+    poseEvents.forget(id);
     bars.remove(id);
     projectiles.remove(id);
     styles.delete(id);
@@ -450,6 +456,7 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
     const renderAt = mirror.renderTime(clock?.renderNow() ?? 0, INTERP_DELAY_MS);
     // Animation clocks on the synced tick timeline: remote units at the interpolation render time, the own hero at "now".
     animTicks(renderAt, INTERP_DELAY_MS, mirror.calibrated, mirror.tick, ticks);
+    units.beginFrame(dt);
     const ownId = mirror.ownEntity(sessionId)?.id;
     const predictedId = prediction?.ownEntityId() ?? null;
     for (const [id, me] of mirror.entities) {
@@ -457,6 +464,8 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
         if (me.interp.sample(renderAt, tmp)) projectiles.setPose(id, tmp.x, tmp.y);
         continue;
       }
+      // Dash start / respawn, for every unit (any body kind): the model then faces its target at once.
+      const events = poseEvents.observe(me);
       const dead = me.components.dead !== undefined;
       const animated = units.animates(id);
       if (dead && !animated) {
@@ -474,8 +483,9 @@ export async function bootstrap(container: HTMLElement): Promise<void> {
         tmp.y = p.y;
       } else if (!me.interp.sample(renderAt, tmp)) continue;
       const facing = own && prediction ? prediction.ownFacing() : ((me.components.facing as { angle?: number } | undefined)?.angle ?? 0);
-      units.setPose(id, tmp.x, tmp.y, facing);
-      if (animated) units.setAnim(id, anims.build(me, own ? ticks.own : ticks.remote, tmp.x, tmp.y, own, dt));
+      units.setPose(id, tmp.x, tmp.y, facing, events.snap);
+      const animInput = animated ? anims.build(me, own ? ticks.own : ticks.remote, tmp.x, tmp.y, own, dt, events) : null;
+      if (animInput) units.setAnim(id, animInput);
       if (dead) bars.hide(id);
       else setBars(id, me, tmp.x, tmp.y);
       if (own || id === ownId) ownPos.set(tmp.x, 0, tmp.y);

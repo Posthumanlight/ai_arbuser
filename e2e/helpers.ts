@@ -48,6 +48,7 @@ type DebugApi = {
   ownFlags(): { targetable: boolean; phasing: boolean } | null;
   send(type: string, message: unknown): void;
   unitAnim(id: string): UnitAnim | null;
+  unitYaw(id: string): UnitYaw | null;
 };
 
 /** A unit's body as `__debug.unitAnim` reports it (M8): placeholder or skinned, with the skinned clip role and action. */
@@ -55,6 +56,15 @@ export interface UnitAnim {
   kind: 'placeholder' | 'skinned';
   role?: string | null;
   action?: string | null;
+  /** The base clip (by its GLB name) and its playback speed multiplier. */
+  clip?: string | null;
+  timeScale?: number | null;
+}
+
+/** A unit's drawn (smoothed) and target facing in radians, as `__debug.unitYaw` reports it (M8.1). */
+export interface UnitYaw {
+  shown: number;
+  target: number;
 }
 
 export const unitAnim = (page: Page, id: string): Promise<UnitAnim | null> =>

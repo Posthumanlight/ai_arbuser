@@ -1,5 +1,6 @@
 import { ACTION_ATTACK, ACTION_CAST, CASTABLE_SLOTS, TICK_RATE, type CastableSlot, type Vec2 } from '@arena/shared';
 import type { AnimInput } from '@arena/visuals';
+import type { PoseEvents } from './poseEvents';
 
 const TICK_MS = 1000 / TICK_RATE;
 /** Time constant (s) of the light smoothing of the own hero's per-frame predicted speed. */
@@ -93,8 +94,11 @@ export class AnimInputs {
   private readonly units = new Map<string, UnitState>();
   private readonly v: Vec2 = { x: 0, y: 0 };
 
-  /** `x`, `y`: where the unit is drawn this frame; `own`: it is the predicted own hero; `dt`: frame seconds. */
-  build(u: AnimUnit, nowTick: number, x: number, y: number, own: boolean, dt: number): AnimInput {
+  /**
+   * `x`, `y`: where the unit is drawn this frame; `own`: it is the predicted own hero; `dt`: frame seconds;
+   * `events`: this frame's pose events for the unit (`PoseEventTracker.observe`, shared with the facing snap).
+   */
+  build(u: AnimUnit, nowTick: number, x: number, y: number, own: boolean, dt: number, events: PoseEvents): AnimInput {
     const s = this.stateOf(u.id);
     const c = u.components;
     const input = s.input;
@@ -145,7 +149,8 @@ export class AnimInputs {
     const speed = num(dash?.speed);
     const startTick = num(dash?.startTick);
     if (toX !== undefined && toY !== undefined && speed !== undefined && startTick !== undefined) {
-      if (s.dashKey !== startTick) {
+      // `dashKey` too: a unit whose skinned body attached mid-dash was not observed by this builder at the start.
+      if (events.dashStarted || s.dashKey !== startTick) {
         s.dashKey = startTick;
         s.dashBuf.startTick = startTick;
         s.dashBuf.durationTicks = speed > 0 ? (Math.hypot(toX - x, toY - y) / speed) * TICK_RATE : 0;

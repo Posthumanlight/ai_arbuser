@@ -13,7 +13,7 @@ export interface AnimInput {
   readonly nowTick: number;
   /** Interpolated ground speed (units/s). */
   readonly speed: number;
-  /** The unit's current move speed stat (the walk threshold is `walkBelow × moveSpeed`). */
+  /** The unit's current move speed stat (the optional walk threshold is `walkBelow × moveSpeed`). */
   readonly moveSpeed: number;
   readonly dead: boolean;
   /** Tick of the death, if known: the death clip seeks to it (a reconnect shows the fallen pose). */
@@ -96,7 +96,7 @@ export function decide(def: SkinnedVisual, clipDurations: ReadonlyMap<string, nu
 }
 
 function locomotion(def: SkinnedVisual, durations: ReadonlyMap<string, number>, input: AnimInput, moving: boolean): AnimDecision['base'] {
-  const wanted: ClipRole = !moving ? 'idle' : input.speed < def.walkBelow * input.moveSpeed ? 'walk' : 'run';
+  const wanted: ClipRole = !moving ? 'idle' : def.walkBelow !== undefined && input.speed < def.walkBelow * input.moveSpeed ? 'walk' : 'run';
   const found = baseClip(def, durations, wanted) ?? baseClip(def, durations, 'idle');
   if (!found) return { role: 'idle', clip: '', timeScale: 1 };
   return { role: found.role, clip: found.meta.clip, timeScale: groundTimeScale(found.role, found.meta, input.speed) };
@@ -109,9 +109,12 @@ function dashBase(def: SkinnedVisual, durations: ReadonlyMap<string, number>, in
   return { role: run.role, clip: run.meta.clip, timeScale: Math.max(1, groundTimeScale(run.role, run.meta, input.speed)) };
 }
 
-/** Locomotion clips with a `speed` are scaled to the ground speed (`speed` is the clip's natural speed, u/s). */
-function groundTimeScale(role: ClipRole, meta: ClipMeta, speed: number): number {
-  if ((role === 'run' || role === 'walk') && meta.speed !== undefined && meta.speed > 0) return speed / meta.speed;
+/** Locomotion clips with a `speed` are scaled to the ground speed (`speed` is the clip's natural speed, u/s), capped at `maxTimeScale`. */
+export function groundTimeScale(role: ClipRole, meta: ClipMeta, speed: number): number {
+  if ((role === 'run' || role === 'walk') && meta.speed !== undefined && meta.speed > 0) {
+    const scale = speed / meta.speed;
+    return meta.maxTimeScale === undefined ? scale : Math.min(scale, meta.maxTimeScale);
+  }
   if (role === 'run' || role === 'walk') return 1;
   return meta.speed ?? 1;
 }

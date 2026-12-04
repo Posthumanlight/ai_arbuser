@@ -1,6 +1,6 @@
 # M8 — Innae's skinned model + animations (`c1_innae`)
 
-Status: planned (after M7). The match map is **M9** ([m9-map.md](m9-map.md)); PvP team fights are **M10**.
+Status: built (M8). The match map is **M9** ([m9-map.md](m9-map.md)); PvP team fights are **M10**.
 
 ## Goal
 Innae is rendered from her real model, `assets/models/characters/c1_innae/innae_with_animations.glb`. Code selects her animations from sim state: idle, run/walk, attack, Q/W/E/R casts, hit and death. This builds the first slice of ADR 0012 / [rendering-animation.md](../architecture/systems/rendering-animation.md).
@@ -68,7 +68,7 @@ Innae is rendered from her real model, `assets/models/characters/c1_innae/innae_
 
 **Rendering**
 - **Material:** `MeshLambertMaterial` with the texture map; untargetable uses the shared hashed-alpha fade.
-- **Loading:** lazy, on the first unit with the visual; the placeholder body shows until the model loads.
+- **Loading:** ~~lazy, on the first unit with the visual~~ *superseded by the startup preload plus GPU warm-up as built (see First load / warm-up below): the lazy first draw stalled the main thread for a measured 218 ms, so the roster's models are loaded and warmed while the client connects.* The preload must become "picked heroes only" before the next skinned hero is added; the placeholder body still shows until the model is ready.
 - **Own hero:** her actions show at server latency (no local prediction of casts).
 
 ## Acceptance
@@ -99,4 +99,39 @@ Innae is rendered from her real model, `assets/models/characters/c1_innae/innae_
 8. `npm run typecheck && npm test && npm run lint && npm run build && npm run e2e` green.
 
 ## Results
-*(filled at the end of M8)*
+Measured on the dev machine with headless Chromium on **software GL** (no GPU), so the fps numbers are a floor and only comparable with each other. Draw calls come from the game's own `__debug.drawCalls()`.
+
+**Asset:** `c1_innae.glb` **421 KB** (source 7.2 MB), 6497 triangles, 24 joints, 1024x1024 WebP, 13 clips. The production build serves it from `dist/models/characters/`; the gallery is not in `dist`.
+
+| | draw calls | fps |
+|---|---|---|
+| Desktop, placeholder hero (baseline) | 11 | - |
+| Desktop, 1 Innae (sandbox, `e2e/model.spec.ts`) | 12 (+1) | 22.6 (valid run; headless software GL) |
+| Pixel 7 landscape, placeholder hero | 12 | - |
+| Pixel 7 landscape, 1 Innae | 13 (+1) | 21.1 (valid run; headless software GL) |
+| Gallery scene, 1 skinned model (desktop / Pixel 7) | 5 | 53 / 59 |
+| Gallery scene, **12 skinned models** running (desktop / Pixel 7) | 16 (+11) | 21 / 18 |
+
+- **12 Innae:** the game has no way to spawn 12 skinned heroes in one client view (the debug spawns only placeholder chasers and posts; a 12-player match needs 12 clients). So the 12-model number is from the dev gallery (`/dev/models.html?count=12`, 12 cloned models running the run clip, no rings, bars or arena). Each skinned model is one draw call (a few per extra material variant), so 12 heroes add about 11 draw calls on top of the arena's ~11-13: well under 150. The fps is software-rendered skinning of 12 x 6.5k triangles; it says nothing about a real GPU, and a GPU run on a mid-range phone is **not measured**.
+- **First load / warm-up:** the roster's skinned models are loaded and GPU-warmed at startup while the client connects (task 5 measurements): about 100 ms upload and compile, a first-draw frame of 104-121 ms (plain) and 89-98 ms (faded), the worst single main-thread block 121 ms (218 ms before the warm-up) and none of it on the frame a unit appears. In the sandbox the placeholder becomes the skinned body about 1.5 s after join. Load itself is one 421 KB request.
+- **Eyeball checks (gallery, screenshots in `.superpowers/sdd/2026-12-03-m8-innae-model/screens/`):** with the camera on the +x axis (looking back along the red facing arrow) she shows her face and chest, from -x her back: **`yawOffset` = pi/2 is correct**. `scale` 1 gives a ~1.7 u body, in proportion to the 1.4 u attack range and the pillars. Sampled four times over a few seconds each, the `idle` loop stays planted (feet and hips do not move across samples) and the `victory` (boxing) loop keeps her hips over the origin while the limbs move: the pipeline's hip-pinning holds. A snap exactly at the loop point was not frame-checked.
+
+**Acceptance**
+
+| # | Item | Result |
+|---|---|---|
+| 1 | `npm run assets` processes and validates (size, tris, bones, texture, clips, unprefixed bones, in place, provenance) | pass |
+| 2 | Registry rejects an unknown visual, a bad character id, an attack without `hitTime` | pass (unit tests) |
+| 3 | `ActionView` set with exact hit tick, cleared on cancel, slot on cast, zone-visible only | pass (unit/scenario tests). Known gap: a cast's action can be overwritten, see known issues |
+| 4 | Pure `AnimationController` rules (priority, hitTime fit at 0.85 and 3.0, seek, walk/run, Q fit, R upper body, death hold) | pass (unit tests) |
+| 5 | In game, desktop + Pixel 7: skinned, faces movement, idle/run/walk, attack, Q/W/E/R casts, R semi-transparent, death, others unchanged | **partial.** e2e (`e2e/model.spec.ts`) asserts: skinned body, run/idle, attack, `cast.Q` (cast while idle) and death. Unit tests cover the W/E/R clip selection, the R upper-body layer and the fade; W/E/R and the R transparency are not asserted in a browser. The lost-cast-clip bug (the cast `ActionView` overwritten or cleared by auto-attack) is **fixed** in the final review fix wave; see Known issues for the rule and the scenario tests (`actionView.cast.test.ts`). Attack-hit timing is unit-tested only |
+| 6 | Draw calls +<= 2 with one Innae; fps reported with 1 and 12 | pass for draw calls (+1); fps reported above, 12 from the gallery scene, not the game |
+| 7 | Dev gallery plays every clip role and action of every skinned visual | pass (`e2e/model.spec.ts`, `galleryModel.test.ts`) |
+| 8 | typecheck, test, lint, build, e2e green | pass: 774 unit tests, lint, typecheck, build; full e2e (both projects) 33 passed / 31 skipped (skips are per-project) in two clean runs. The Q-dash prediction flake below can fail a run |
+
+**Known issues / deferred**
+- **Q prediction flake:** `e2e/innae.spec.ts` "a Q dash is predicted smoothly" fails about 1 run in 8 (a backward step of 0.3-0.5 u, 200-500 ms after the press). It is a pre-existing Prediction/predictDash problem, independent of M8 (measured in task 5 with no model load at all).
+- **A cast clip can be lost when she is auto-attacking:** the auto-attack system starts a swing (or cancels a windup when forced motion begins, `clearAction`) in the ticks around a dash cast, which overwrites or clears the synced `ActionView` the cast just set, so `cast.Q` sometimes never shows (seen about 1 in 10 in an e2e that cast Q while attacking a post; it never failed when cast while idle). **Fixed (final review fix wave, I1):** windup cancels clear the view only if it holds an attack (`clearAttackAction`), a swing never overwrites a cast set in the same tick (`setAttackAction`), a swing on a later tick replaces the cast, death still clears any kind. Scenario tests in `packages/shared/src/sim/combat/actionView.cast.test.ts`: 'a swing starting in the same tick as a cast does not overwrite the cast', 'the forced-motion cancel during Q keeps the cast.Q view', 'a move order after W keeps the cast.W view', 'a swing starting on a later tick replaces the cast (newest action wins)', 'death clears a cast view'. E's attack reset still starts a swing on the next tick, so its clip shows about 50 ms (owner's call, unchanged).
+- A dash too short to reach the wire shows no `cast.Q` (the clip is fitted to the synced dash).
+- Not built: spawn and stun clips, victory wiring, clip packs shared across skeletons, crowd animator, a GPU fps number, real 12-hero measurement in a match.
+- The dev gallery is a tuning tool, not a gameplay feature: the owner tunes `hitTime`, `range`, `yawOffset`, `scale` of `c1_innae.ts` there.

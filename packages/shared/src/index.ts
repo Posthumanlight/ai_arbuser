@@ -16,6 +16,8 @@ export { INNAE_UNIT } from './data/heroes/innae';
 export { buildRegistry, type DataRegistry } from './data/registry';
 export {
   CHARACTER_VISUAL_ID,
+  DEFAULT_TURN_TIME,
+  SKELETON_FAMILIES,
   VISUAL_DEFS,
   characterModelPath,
   visualDef,
@@ -24,6 +26,8 @@ export {
   type ClipMeta,
   type ClipRole,
   type PlaceholderVisual,
+  type SkeletonFamily,
+  type SkeletonFamilyDef,
   type SkinnedVisual,
   type VisualDef,
 } from './data/visuals';
@@ -89,7 +93,7 @@ export { countTargets, selectTargets, type TargetQuery, type TargetShape } from 
 export { firstOnRay, type RayHit, type RayQuery } from './sim/targeting/firstOnRay';
 export { createWorldTargetEnv } from './sim/targeting/worldTargetEnv';
 export { isActive } from './sim/combat/life';
-export { ACTION_ATTACK, ACTION_CAST, ACTION_NONE, ActionView, clearAction, setAction, type ActionKind, type ActionViewData } from './sim/combat/actionView';
+export { ACTION_ATTACK, ACTION_CAST, ACTION_NONE, ActionView, clearAction, clearAttackAction, setAction, setAttackAction, type ActionKind, type ActionViewData } from './sim/combat/actionView';
 export { AttackState, AutoAttack, type AttackStateData } from './sim/combat/autoAttack';
 export { Projectile, ProjectileView, type ProjectileData } from './sim/combat/projectile';
 export { despawnUnit } from './sim/spawn/despawnUnit';

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ACTION_ATTACK, ACTION_CAST, ACTION_NONE, CASTABLE_SLOTS, TICK_RATE, type Vec2 } from '@arena/shared';
 import { AnimInputs, animTicks, LATE_DEATH_TICKS, type AnimUnit } from './animInputs';
+import { PoseEventTracker } from './poseEvents';
 
 type Components = Record<string, Record<string, unknown> | undefined>;
 
@@ -15,6 +16,13 @@ const unit = (components: Components, velocity: Vec2 = { x: 0, y: 0 }, id = 'u')
     },
   },
 });
+/** `AnimInputs.build` with the unit's pose events observed the way bootstrap does (one tracker per AnimInputs). */
+const trackers = new WeakMap<AnimInputs, PoseEventTracker>();
+const build = (a: AnimInputs, u: AnimUnit, nowTick: number, x: number, y: number, own: boolean, dt: number) => {
+  let t = trackers.get(a);
+  if (!t) trackers.set(a, (t = new PoseEventTracker()));
+  return a.build(u, nowTick, x, y, own, dt, t.observe(u));
+};
 const alive = (hp = 100, extra: Components = {}): Components => ({ health: { hp }, unitStats: { moveSpeed: 4 }, ...extra });
 
 describe('animTicks (the animation clock on the synced tick timeline)', () => {
@@ -40,56 +48,56 @@ describe('AnimInputs', () => {
     const a = new AnimInputs();
     // The own hero ignores its interpolation buffer (velocity 100) and reads the per-frame predicted delta.
     const own = unit(alive(), { x: 100, y: 0 }, 'own');
-    expect(a.build(own, 10, 0, 0, true, 0.05).speed).toBe(0);
-    const first = a.build(own, 11, 0.25, 0, true, 0.05).speed; // 5 u/s raw
+    expect(build(a, own, 10, 0, 0, true, 0.05).speed).toBe(0);
+    const first = build(a, own, 11, 0.25, 0, true, 0.05).speed; // 5 u/s raw
     expect(first).toBeGreaterThan(0);
     expect(first).toBeLessThan(5); // lightly smoothed
     let x = 0.25;
     let s = first;
     for (let i = 0; i < 30; i++) {
       x += 0.25;
-      s = a.build(own, 12 + i, x, 0, true, 0.05).speed;
+      s = build(a, own, 12 + i, x, 0, true, 0.05).speed;
     }
     expect(s).toBeCloseTo(5, 2);
     // A teleport (respawn, snap correction) is not a speed.
-    expect(a.build(own, 50, x + 40, 0, true, 0.05).speed).toBeCloseTo(5, 2);
+    expect(build(a, own, 50, x + 40, 0, true, 0.05).speed).toBeCloseTo(5, 2);
 
     // A remote unit: the buffer's velocity, whatever the pose does.
     const other = unit(alive(), { x: 3, y: 4 }, 'other');
-    expect(a.build(other, 10, 0, 0, false, 0.05).speed).toBe(5);
-    expect(a.build(other, 11, 9, 9, false, 0.05).speed).toBe(5);
-    expect(a.build(other, 11, 9, 9, false, 0.05).moveSpeed).toBe(4);
+    expect(build(a, other, 10, 0, 0, false, 0.05).speed).toBe(5);
+    expect(build(a, other, 11, 9, 9, false, 0.05).speed).toBe(5);
+    expect(build(a, other, 11, 9, 9, false, 0.05).moveSpeed).toBe(4);
   });
 
   it('maps the synced ActionView: none → null, attack, cast slot index → CASTABLE_SLOTS', () => {
     const a = new AnimInputs();
     const c = alive(100, { actionView: { action: ACTION_NONE, slot: 0, seq: 3, startTick: 10, hitTick: 10 } });
     const u = unit(c);
-    expect(a.build(u, 10, 0, 0, false, 0.05).action).toBeNull();
+    expect(build(a, u, 10, 0, 0, false, 0.05).action).toBeNull();
     c.actionView = { action: ACTION_ATTACK, slot: 0, seq: 4, startTick: 10.5, hitTick: 17.5 };
-    expect(a.build(u, 11, 0, 0, false, 0.05).action).toEqual({ kind: 'attack', seq: 4, startTick: 10.5, hitTick: 17.5 });
+    expect(build(a, u, 11, 0, 0, false, 0.05).action).toEqual({ kind: 'attack', seq: 4, startTick: 10.5, hitTick: 17.5 });
     c.actionView = { action: ACTION_CAST, slot: 2, seq: 5, startTick: 20, hitTick: 20 };
-    expect(a.build(u, 21, 0, 0, false, 0.05).action).toEqual({ kind: 'cast', slot: CASTABLE_SLOTS[2], seq: 5, startTick: 20, hitTick: 20 });
+    expect(build(a, u, 21, 0, 0, false, 0.05).action).toEqual({ kind: 'cast', slot: CASTABLE_SLOTS[2], seq: 5, startTick: 20, hitTick: 20 });
     c.actionView = undefined;
-    expect(a.build(u, 22, 0, 0, false, 0.05).action).toBeNull();
+    expect(build(a, u, 22, 0, 0, false, 0.05).action).toBeNull();
   });
 
   it('deadSinceTick: the frame the death is seen; already dead when first seen → far in the past; a revive resets it', () => {
     const a = new AnimInputs();
     const c = alive();
     const u = unit(c);
-    expect(a.build(u, 10, 0, 0, false, 0.05)).toMatchObject({ dead: false, deadSinceTick: undefined });
+    expect(build(a, u, 10, 0, 0, false, 0.05)).toMatchObject({ dead: false, deadSinceTick: undefined });
     c.dead = { respawnAt: 200 };
-    expect(a.build(u, 12.5, 0, 0, false, 0.05)).toMatchObject({ dead: true, deadSinceTick: 12.5 });
-    expect(a.build(u, 30, 0, 0, false, 0.05)).toMatchObject({ dead: true, deadSinceTick: 12.5 });
+    expect(build(a, u, 12.5, 0, 0, false, 0.05)).toMatchObject({ dead: true, deadSinceTick: 12.5 });
+    expect(build(a, u, 30, 0, 0, false, 0.05)).toMatchObject({ dead: true, deadSinceTick: 12.5 });
     c.dead = undefined;
-    expect(a.build(u, 200, 0, 0, false, 0.05)).toMatchObject({ dead: false, deadSinceTick: undefined });
+    expect(build(a, u, 200, 0, 0, false, 0.05)).toMatchObject({ dead: false, deadSinceTick: undefined });
     c.dead = { respawnAt: 400 };
-    expect(a.build(u, 250, 0, 0, false, 0.05).deadSinceTick).toBe(250);
+    expect(build(a, u, 250, 0, 0, false, 0.05).deadSinceTick).toBe(250);
 
     // A late join / reconnect: the unit is dead on its first frame, so the fall is not replayed.
     const late = unit(alive(0, { dead: { respawnAt: 99 } }), { x: 0, y: 0 }, 'late');
-    expect(a.build(late, 40, 0, 0, false, 0.05)).toMatchObject({ dead: true, deadSinceTick: 40 - LATE_DEATH_TICKS });
+    expect(build(a, late, 40, 0, 0, false, 0.05)).toMatchObject({ dead: true, deadSinceTick: 40 - LATE_DEATH_TICKS });
     expect(LATE_DEATH_TICKS / TICK_RATE).toBeGreaterThanOrEqual(30); // longer than any death clip
   });
 
@@ -97,42 +105,42 @@ describe('AnimInputs', () => {
     const a = new AnimInputs();
     const c = alive(100);
     const u = unit(c);
-    expect(a.build(u, 1, 0, 0, false, 0.05).hurt).toBe(false);
+    expect(build(a, u, 1, 0, 0, false, 0.05).hurt).toBe(false);
     c.health = { hp: 90 };
-    expect(a.build(u, 2, 0, 0, false, 0.05).hurt).toBe(true);
-    expect(a.build(u, 3, 0, 0, false, 0.05).hurt).toBe(false);
+    expect(build(a, u, 2, 0, 0, false, 0.05).hurt).toBe(true);
+    expect(build(a, u, 3, 0, 0, false, 0.05).hurt).toBe(false);
     c.health = { hp: 120 };
-    expect(a.build(u, 4, 0, 0, false, 0.05).hurt).toBe(false);
+    expect(build(a, u, 4, 0, 0, false, 0.05).hurt).toBe(false);
   });
 
   it('dash: duration = distance from the pose when the DashView appears / speed × TICK_RATE, kept for that dash', () => {
     const a = new AnimInputs();
     const c = alive();
     const u = unit(c);
-    expect(a.build(u, 9, 2, 0, false, 0.05).dash).toBeNull();
+    expect(build(a, u, 9, 2, 0, false, 0.05).dash).toBeNull();
     c.dashView = { toX: 8, toY: 0, speed: 12, startTick: 12 };
-    const d = a.build(u, 10, 2, 0, false, 0.05).dash!;
+    const d = build(a, u, 10, 2, 0, false, 0.05).dash!;
     expect(d.startTick).toBe(12);
     expect(d.durationTicks).toBeCloseTo((6 / 12) * TICK_RATE, 9);
     // The unit moves along its dash: the duration of this dash does not shrink.
-    expect(a.build(u, 14, 5, 0, false, 0.05).dash!.durationTicks).toBeCloseTo(10, 9);
+    expect(build(a, u, 14, 5, 0, false, 0.05).dash!.durationTicks).toBeCloseTo(10, 9);
     // A new dash (another startTick) measures from where the unit is then.
     c.dashView = { toX: 5, toY: 6, speed: 4, startTick: 40 };
-    expect(a.build(u, 38, 5, 2, false, 0.05).dash!.durationTicks).toBeCloseTo((4 / 4) * TICK_RATE, 9);
+    expect(build(a, u, 38, 5, 2, false, 0.05).dash!.durationTicks).toBeCloseTo((4 / 4) * TICK_RATE, 9);
     c.dashView = undefined;
-    expect(a.build(u, 60, 5, 6, false, 0.05).dash).toBeNull();
+    expect(build(a, u, 60, 5, 6, false, 0.05).dash).toBeNull();
     // A zero speed never divides by zero.
     c.dashView = { toX: 9, toY: 9, speed: 0, startTick: 70 };
-    expect(a.build(u, 70, 5, 6, false, 0.05).dash!.durationTicks).toBe(0);
+    expect(build(a, u, 70, 5, 6, false, 0.05).dash!.durationTicks).toBe(0);
   });
 
   it('forget drops the unit state (a re-added unit starts fresh)', () => {
     const a = new AnimInputs();
     const c = alive(100);
     const u = unit(c);
-    a.build(u, 1, 0, 0, false, 0.05);
+    build(a, u, 1, 0, 0, false, 0.05);
     a.forget('u');
     c.health = { hp: 50 };
-    expect(a.build(u, 2, 0, 0, false, 0.05).hurt).toBe(false);
+    expect(build(a, u, 2, 0, 0, false, 0.05).hurt).toBe(false);
   });
 });

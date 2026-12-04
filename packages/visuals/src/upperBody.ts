@@ -1,7 +1,8 @@
 import { AnimationClip, PropertyBinding, type Object3D } from 'three';
+import { SKELETON_FAMILIES } from '@arena/shared';
 
-/** The bone whose subtree is the upper body (Mixamo humanoids: Spine → chest, arms, neck, head). */
-export const UPPER_BODY_ROOT = 'Spine';
+/** The humanoid family's upper-body root bone (`SKELETON_FAMILIES`): Spine → chest, arms, neck, head. */
+export const UPPER_BODY_ROOT = SKELETON_FAMILIES.humanoid.upperBodyRoot;
 
 /**
  * An upper-body copy of `clip` (`<name>.upper`): only the tracks that animate `UPPER_BODY_ROOT` or one of its

@@ -19,3 +19,4 @@ export function visualDef(id: string): VisualDef | undefined {
 }
 
 export * from './types';
+export * from './families';
