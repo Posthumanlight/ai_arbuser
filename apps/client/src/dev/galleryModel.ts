@@ -1,4 +1,4 @@
-import { VISUAL_DEFS, type ClipMeta, type SkinnedVisual } from '@arena/shared';
+import { VISUAL_DEFS, type BlendParams, type ClipMeta, type SkinnedVisual } from '@arena/shared';
 
 /** One playable button of the dev model gallery: a clip role, an action, or one variant of an attack. */
 export interface GalleryEntry {
@@ -96,8 +96,30 @@ export function stepWindow(time: number, delta: number, window: readonly [number
   return start + ((((t - start) % span) + span) % span);
 }
 
-/** The neutral times to mark on a clip's timeline: those detected from the feet, and the data ones when set (both only inside the clip). */
-export function exitMarks(detected: readonly number[], data: readonly number[] | undefined, duration: number): { detected: number[]; data: number[] } {
-  const inside = (ts: readonly number[]): number[] => ts.filter((t) => t >= 0 && t <= duration);
-  return { detected: inside(detected), data: inside(data ?? []) };
+function withoutBlend(meta: ClipMeta): ClipMeta {
+  const { blend: _own, ...rest } = meta;
+  return rest;
+}
+
+/**
+ * The gallery's live blend override: a copy of `def` whose `blend` reads `current()` on every access and whose clips carry
+ * no own `blend`, so the sliders win at every switch while the controller still resolves them through `blendFor` (no
+ * second blend implementation).
+ */
+export function withBlendOverride(def: SkinnedVisual, current: () => BlendParams): SkinnedVisual {
+  const strip = <K extends string>(metas: Partial<Record<K, ClipMeta>>): Partial<Record<K, ClipMeta>> =>
+    Object.fromEntries(Object.entries<ClipMeta | undefined>(metas).map(([k, m]) => [k, m && withoutBlend(m)])) as Partial<Record<K, ClipMeta>>;
+  return {
+    ...def,
+    get blend(): BlendParams {
+      return current();
+    },
+    clips: strip(def.clips),
+    actions: strip(def.actions),
+  };
+}
+
+/** The copyable data line for the visual's `blend` field. */
+export function blendLine(p: BlendParams): string {
+  return `blend: { seconds: ${Number(p.seconds.toFixed(3))}, decayHalfLife: ${Number(p.decayHalfLife.toFixed(3))} },`;
 }

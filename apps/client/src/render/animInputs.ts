@@ -1,10 +1,12 @@
 import { ACTION_ATTACK, ACTION_CAST, ATTACK_STYLES, CASTABLE_SLOTS, TICK_RATE, type AttackStyle, type CastableSlot, type Vec2 } from '@arena/shared';
-import type { AnimInput } from '@arena/visuals';
+import { STANDING_SPEED, type AnimInput } from '@arena/visuals';
 import type { PoseEvents } from './poseEvents';
 
 const TICK_MS = 1000 / TICK_RATE;
 /** Time constant (s) of the light smoothing of the own hero's per-frame predicted speed. */
 export const OWN_SPEED_SMOOTH_SECONDS = 0.06;
+/** Consecutive standing frames after which the own hero's animation speed drops to its raw value (see `build`). */
+export const STAND_FRAMES = 2;
 /** A per-frame jump longer than this (units) is a teleport or a snap correction, not a speed. */
 export const TELEPORT_DISTANCE = 3;
 /** A unit already dead when first seen died this long ago: its death clip shows the last frame (no replay). */
@@ -75,6 +77,8 @@ interface UnitState {
   lastX: number;
   lastY: number;
   speed: number;
+  /** Own hero: consecutive frames whose pose delta was at or below the standing speed. */
+  standingFrames: number;
 }
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined);
@@ -82,7 +86,7 @@ const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : und
 /**
  * Builds each skinned unit's `AnimInput` from the mirror, once per frame (rendering-animation.md, runtime
  * wiring). The client-side parts it remembers per unit:
- * - **speed:** the own hero's from its predicted pose delta per frame (lightly smoothed; teleports ignored),
+ * - **speed:** the own hero's from its predicted pose delta per frame (smoothed while moving; two consecutive standing frames drop it to the raw speed at once; teleports ignored),
  *   every other unit's from `InterpolationBuffer.velocity()`;
  * - **deadSinceTick:** the clock when `dead` first appears; a unit already dead on its first frame (late
  *   join, reconnect) died `LATE_DEATH_TICKS` ago, so its death clip holds its last frame;
@@ -110,7 +114,14 @@ export class AnimInputs {
     if (own) {
       if (s.seen && dt > 0) {
         const step = Math.hypot(x - s.lastX, y - s.lastY);
-        if (step <= TELEPORT_DISTANCE) s.speed += (step / dt - s.speed) * (1 - Math.exp(-dt / OWN_SPEED_SMOOTH_SECONDS));
+        if (step <= TELEPORT_DISTANCE) {
+          const raw = step / dt;
+          // Smooth the ramp up and a slowdown. After STAND_FRAMES frames in a row at the standing speed she stands at once
+          // (the controller dead-blends the stop, so a smoothed tail would only keep the run clip playing after she has
+          // stopped); one stalled frame (prediction jitter at the start of a walk) stays smoothed, so she never flickers to idle.
+          s.standingFrames = raw <= STANDING_SPEED ? s.standingFrames + 1 : 0;
+          s.speed = s.standingFrames >= STAND_FRAMES ? raw : s.speed + (raw - s.speed) * (1 - Math.exp(-dt / OWN_SPEED_SMOOTH_SECONDS));
+        }
       }
       input.speed = s.speed;
     } else {
@@ -188,6 +199,7 @@ export class AnimInputs {
         lastX: 0,
         lastY: 0,
         speed: 0,
+        standingFrames: 0,
       };
       this.units.set(id, s);
     }

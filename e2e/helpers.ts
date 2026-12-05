@@ -62,6 +62,8 @@ export interface UnitAnim {
   /** The playing action's clip and tempo (M8.2). */
   actionClip?: string | null;
   actionTimeScale?: number | null;
+  /** The dead blend's progress 0..1, null when none runs (M8.3). */
+  blending?: number | null;
 }
 
 /** A unit's drawn (smoothed) and target facing in radians, as `__debug.unitYaw` reports it (M8.1). */

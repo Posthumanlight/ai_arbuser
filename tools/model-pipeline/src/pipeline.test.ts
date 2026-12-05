@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Document, Node } from '@gltf-transform/core';
 import { visualDef, type ClipMeta, type SkinnedVisual } from '@arena/shared';
-import { findNeutralTimes, naturalGroundSpeed } from '@arena/visuals';
+import { naturalGroundSpeed } from '@arena/visuals';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder as ThreeMeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -145,14 +145,6 @@ describe('validateCharacter', () => {
     expect(errors.some((e) => /Gunshot_Reaction.*range/.test(e))).toBe(true);
     expect(errors.some((e) => /bytes/.test(e))).toBe(true);
   });
-
-  it('reports an exitTime past the clip end (the registry cannot know clip lengths)', () => {
-    const run = INNAE_VISUAL.clips.run!;
-    const ok: SkinnedVisual = { ...INNAE_VISUAL, clips: { ...INNAE_VISUAL.clips, run: { ...run, exitTimes: [0.1, 0.5] } } };
-    const bad: SkinnedVisual = { ...INNAE_VISUAL, clips: { ...INNAE_VISUAL.clips, run: { ...run, exitTimes: [0.1, 99] } } };
-    expect(validateCharacter(doc, ok, bytes).filter((e) => /exitTime/.test(e))).toEqual([]);
-    expect(validateCharacter(doc, bad, bytes).some((e) => /Walking.*exitTime 99/.test(e))).toBe(true);
-  });
 });
 
 describe('validateSource', () => {
@@ -214,20 +206,5 @@ describe('locomotion stride (c1_innae)', () => {
     console.info(`Walking natural speed: ${measured}`);
     expect(run!.speed).toBeGreaterThan(0);
     expect(Math.abs(run!.speed! - measured!) / measured!).toBeLessThanOrEqual(0.1);
-  }, 60_000);
-
-  it('the real Walking clip has exactly two neutral (feet passing) times per cycle, inside the clip', async () => {
-    const run = INNAE_VISUAL.clips.run!;
-    const gltf = await loadWithThree(bytes);
-    const clip = gltf.animations.find((c) => c.name === run.clip)!;
-    const times = findNeutralTimes(gltf.scene, clip, ['LeftFoot', 'RightFoot']);
-    console.info(`Walking (${clip.duration.toFixed(4)} s) neutral times: ${times.map((t) => t.toFixed(4)).join(', ')}`);
-    expect(times).toHaveLength(2);
-    for (const t of times) {
-      expect(t).toBeGreaterThanOrEqual(0);
-      expect(t).toBeLessThan(clip.duration);
-    }
-    // the two passes are about half a cycle apart
-    expect(Math.abs((times[1]! - times[0]!) / clip.duration - 0.5)).toBeLessThan(0.15);
   }, 60_000);
 });

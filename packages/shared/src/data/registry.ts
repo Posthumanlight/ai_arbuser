@@ -22,7 +22,7 @@ import { isDecreasing, SELF_RATIO_KEYS, type Scalar } from './scalar';
 import { STAT_CLAMPS } from './stats';
 import { ATTACK_STYLES } from './combat';
 import { VISUAL_DEFS } from './visuals';
-import { CHARACTER_VISUAL_ID, characterModelPath, type ClipMeta, type VisualDef } from './visuals/types';
+import { CHARACTER_VISUAL_ID, characterModelPath, type BlendParams, type ClipMeta, type VisualDef } from './visuals/types';
 
 const KNOWN_STATS: ReadonlySet<string> = new Set(STAT_KEYS);
 
@@ -290,21 +290,24 @@ function validateClip(where: string, m: ClipMeta, errors: string[]): void {
   if (m.fit === 'windup' && m.hitTime === undefined) errors.push(`${where}: a windup-fit clip needs hitTime`);
   if (m.speed !== undefined && !(Number.isFinite(m.speed) && m.speed > 0)) errors.push(`${where}: speed must be positive`);
   if (m.maxTimeScale !== undefined && !(Number.isFinite(m.maxTimeScale) && m.maxTimeScale >= 1)) errors.push(`${where}: maxTimeScale must be ≥ 1`);
-  if (m.exitTimes) {
-    if (!m.loop) errors.push(`${where}: exitTimes only apply to a looping clip`);
-    if (!m.exitTimes.every((t, i) => Number.isFinite(t) && t >= 0 && (i === 0 || t > m.exitTimes![i - 1]!))) errors.push(`${where}: exitTimes must be finite, ≥ 0 and strictly ascending`);
-  }
   if (m.range) {
     const [a, b] = m.range;
     if (!(Number.isFinite(a) && Number.isFinite(b) && a >= 0 && a < b)) errors.push(`${where}: range must satisfy 0 ≤ start < end`);
     if (m.loop) errors.push(`${where}: a looping clip may not have a range (LoopRepeat wraps at the clip end; trim the clip in the pipeline)`);
   }
   for (const v of Object.keys(m.variantHitTimes ?? {})) if (!(m.variants ?? []).includes(v)) errors.push(`${where}: variantHitTimes names '${v}', which is not a variant`);
+  if (m.blend) validateBlend(where, m.blend, errors);
+}
+
+/** Dead-blend params: `0 < seconds <= 1` (longer reads as lag), `decayHalfLife > 0`. */
+function validateBlend(where: string, b: BlendParams, errors: string[]): void {
+  if (!(Number.isFinite(b.seconds) && b.seconds > 0 && b.seconds <= 1)) errors.push(`${where}: blend.seconds must satisfy 0 < seconds ≤ 1`);
+  if (!(Number.isFinite(b.decayHalfLife) && b.decayHalfLife > 0)) errors.push(`${where}: blend.decayHalfLife must be > 0`);
 }
 
 /**
  * Visuals: unique ids; a skinned one uses the character id pattern and its model path, has a positive scale, an
- * optional walkBelow (≥ 0), the idle/run/death clips, a hitTime on its attack and valid clip timing. (The range lying inside the
+ * optional walkBelow (≥ 0), an optional blend (also per clip), the idle/run/death clips, a hitTime on its attack and valid clip timing. (The range lying inside the
  * clip is checked by the asset pipeline, which knows clip lengths.)
  */
 function validateVisuals(visuals: readonly VisualDef[], errors: string[]): Map<string, VisualDef> {
@@ -319,6 +322,7 @@ function validateVisuals(visuals: readonly VisualDef[], errors: string[]): Map<s
     if (!(Number.isFinite(v.scale) && v.scale > 0)) errors.push(`${v.id}: scale must be positive`);
     if (!Number.isFinite(v.yawOffset)) errors.push(`${v.id}: yawOffset must be finite`);
     if (v.walkBelow !== undefined && !(Number.isFinite(v.walkBelow) && v.walkBelow >= 0)) errors.push(`${v.id}: walkBelow must be ≥ 0`);
+    if (v.blend) validateBlend(v.id, v.blend, errors);
     for (const role of REQUIRED_CLIPS) if (!v.clips[role]) errors.push(`${v.id}: missing the '${role}' clip`);
     if (v.clips.attack && v.clips.attack.hitTime === undefined) errors.push(`${v.id}: the attack clip needs hitTime`);
     if (v.actions.attack && v.actions.attack.hitTime === undefined) errors.push(`${v.id}: the attack action needs hitTime`);

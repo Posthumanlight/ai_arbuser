@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { VISUAL_DEFS, type SkinnedVisual } from '@arena/shared';
-import { advanceWindow, crossedHit, galleryEntries, skinnedVisuals, playWindow, stepWindow, GALLERY_STEP_SECONDS, exitMarks } from './galleryModel';
+import { VISUAL_DEFS, blendFor, type ClipMeta, type SkinnedVisual } from '@arena/shared';
+import { advanceWindow, blendLine, crossedHit, galleryEntries, skinnedVisuals, playWindow, stepWindow, withBlendOverride, GALLERY_STEP_SECONDS } from './galleryModel';
 
 const innae = VISUAL_DEFS.find((v): v is SkinnedVisual => v.kind === 'skinned' && v.id === 'c1_innae')!;
 
@@ -75,11 +75,33 @@ describe('galleryModel', () => {
       expect(stepWindow(0.2, -GALLERY_STEP_SECONDS, [0.2, 3], false)).toBe(0.2);
     });
   });
+});
 
-  describe('exitMarks (the neutral-time marks on the timeline)', () => {
-    it('lists the detected times, and the data ones separately when set; times outside the clip are dropped', () => {
-      expect(exitMarks([0.01, 0.53], undefined, 1.03)).toEqual({ detected: [0.01, 0.53], data: [] });
-      expect(exitMarks([0.01, 0.53], [0.1, 0.6, 5], 1.03)).toEqual({ detected: [0.01, 0.53], data: [0.1, 0.6] });
-    });
+describe('blend override (the gallery sliders)', () => {
+  const own: ClipMeta = { clip: 'Idle', loop: true, blend: { seconds: 0.9, decayHalfLife: 0.9 } };
+  const tuned: SkinnedVisual = { ...innae, blend: { seconds: 0.7, decayHalfLife: 0.7 }, clips: { ...innae.clips, idle: own } };
+
+  it('blendFor on the override returns the live slider value for any clip, beating the visual and clip data', () => {
+    let live = { seconds: 0.5, decayHalfLife: 0.12 };
+    const o = withBlendOverride(tuned, () => live);
+    expect(blendFor(o, o.clips.idle)).toEqual(live);
+    expect(blendFor(o, o.clips.run)).toEqual(live);
+    expect(blendFor(o, undefined)).toEqual(live);
+    live = { seconds: 0.3, decayHalfLife: 0.04 };
+    expect(blendFor(o, o.clips.idle)).toEqual(live); // read at call time
+  });
+
+  it('keeps everything else of the visual and leaves the original untouched', () => {
+    const o = withBlendOverride(tuned, () => ({ seconds: 0.5, decayHalfLife: 0.1 }));
+    expect(o.id).toBe(tuned.id);
+    expect(Object.keys(o.clips)).toEqual(Object.keys(tuned.clips));
+    expect(Object.keys(o.actions)).toEqual(Object.keys(tuned.actions));
+    expect(o.clips.idle?.clip).toBe('Idle');
+    expect(tuned.clips.idle?.blend).toEqual({ seconds: 0.9, decayHalfLife: 0.9 });
+  });
+
+  it('formats the copyable data line without float noise', () => {
+    expect(blendLine({ seconds: 0.25, decayHalfLife: 0.08 })).toBe('blend: { seconds: 0.25, decayHalfLife: 0.08 },');
+    expect(blendLine({ seconds: 0.1 + 0.2, decayHalfLife: 0.12 })).toBe('blend: { seconds: 0.3, decayHalfLife: 0.12 },');
   });
 });

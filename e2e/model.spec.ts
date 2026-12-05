@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { DEFAULT_TURN_TIME, visualDef } from '@arena/shared';
+import { DEFAULT_BLEND, DEFAULT_TURN_TIME, blendFor, visualDef } from '@arena/shared';
 import { abilitySlots, debugSend, drawCalls, heroStats, joinAndWait, ownDead, ownPosition, screenPos, units, unitAnim, waitSkinned, type UnitAnim, type UnitInfo, type UnitYaw, type Vec2 } from './helpers';
 
 /** M8 acceptance 5-7: Innae's skinned model and its animations through the browser (desktop + Pixel 7 landscape). */
@@ -26,11 +26,10 @@ const STEP_MARGIN_RAD = 0.03;
 const MAX_FRAME_MS = 100; // the client caps its frame dt at 0.1 s
 /** The most one frame of `frameMs` may turn the shown yaw when `remaining` radians are left. */
 const maxStep = (remaining: number, frameMs: number): number => remaining * (1 - 2 ** (-Math.min(frameMs, MAX_FRAME_MS) / HALF_LIFE_MS)) + STEP_MARGIN_RAD;
-/** M8.2: the Walking clip's length (s) and the slack for frame time and the predicted stop. */
-const WALK_CYCLE_S = 1.0333;
-const STOP_SLACK_S = 0.3;
-/** The held walk plays at least at its own tempo (HOLD_MIN_TIMESCALE in the controller). */
-const HOLD_MIN_TIMESCALE = 1;
+/** M8.3: the idle role must show within this many frames of the last frame she moved; the dead blend's length comes from data. */
+const STOP_IDLE_FRAMES = 2;
+const INNAE_VISUAL = visualDef('c1_innae');
+const BLEND_SECONDS = INNAE_VISUAL?.kind === 'skinned' ? blendFor(INNAE_VISUAL, INNAE_VISUAL.clips.idle).seconds : DEFAULT_BLEND.seconds;
 const DASH_SNAP_RAD = (5 * Math.PI) / 180;
 const FIRST_MOVE_U = 0.05;
 
@@ -190,6 +189,7 @@ test.describe('Innae model', () => {
 
   test('the dev model gallery loads, lists c1_innae with every role and action, and plays a clip', async ({ page }, info) => {
     test.skip(info.project.name !== 'desktop-chrome', 'dev page, checked once');
+    await page.setViewportSize({ width: 1280, height: 1150 }); // tall, so the whole panel (blend sliders and readouts) is in the screenshots
     await page.goto('/dev/models.html');
     await expect(page.getByTestId('gallery-visual')).toHaveValue('c1_innae');
     await expect(page.locator('body[data-gallery-ready="c1_innae"]')).toBeAttached({ timeout: 15_000 });
@@ -216,12 +216,26 @@ test.describe('Innae model', () => {
     await page.getByTestId('gallery-preview-walk').click();
     await expect(page.locator('body')).toHaveAttribute('data-gallery-playing', 'preview:walk');
     await expect(page.getByTestId('gallery-time')).toHaveAttribute('data-role', 'run');
-    await expect(page.locator('#scrub .exit')).toHaveCount(2); // the detected neutral times of Walking
-    await expect(page.getByTestId('gallery-stop-state')).toContainText('exitTimes: [');
+    // M8.3: the dead-blend sliders and the copyable line; "Stop now" runs the real controller (walk, then idle through a blend).
+    const secondsSlider = page.getByTestId('gallery-blend-seconds');
+    const decaySlider = page.getByTestId('gallery-blend-decay');
+    await expect(secondsSlider).toBeVisible();
+    await expect(decaySlider).toBeVisible();
+    await expect(page.getByTestId('gallery-blend-line')).toContainText(`blend: { seconds: ${BLEND_SECONDS}`);
+    const setRange = (id: string, value: string) =>
+      page.getByTestId(id).evaluate((e, v) => {
+        (e as HTMLInputElement).value = v;
+        e.dispatchEvent(new Event('input', { bubbles: true }));
+      }, value);
+    await setRange('gallery-blend-seconds', '0.5');
+    await setRange('gallery-blend-decay', '0.12');
+    await expect(page.getByTestId('gallery-blend-line')).toContainText('blend: { seconds: 0.5, decayHalfLife: 0.12 }');
+    await expect(page.getByTestId('gallery-stop-state')).toContainText('dead blend');
     await page.getByTestId('gallery-stop-now').click();
     await expect(page.locator('body')).toHaveAttribute('data-gallery-playing', 'preview:stop');
     await expect(page.getByTestId('gallery-time')).toHaveAttribute('data-role', 'idle', { timeout: 3_000 });
-    await page.screenshot({ path: '.superpowers/sdd/2026-12-04-m8-2-animation-fixes/screens/gallery-stop-preview.png' });
+    await page.screenshot({ path: '.superpowers/sdd/2026-12-05-m8-3-dead-blending/screens/gallery-stop-preview.png' });
+    await expect(page.getByTestId('gallery-stop-state')).toHaveText('dead blend: -', { timeout: 3_000 });
   });
 
   test('M8.1 locomotion: walks with the Walking clip, its tempo within the cap, no idle or walk flip while moving', async ({ page, isMobile }) => {
@@ -357,18 +371,19 @@ interface Frame {
   action?: string | null;
   actionClip?: string | null;
   actionTimeScale?: number | null;
+  blending?: number | null;
   x: number;
   y: number;
 }
 /** Records every animation frame's controller state and position into `window.__frames`. */
 async function recordFrames(page: Page, id: string): Promise<void> {
   await page.evaluate((unit) => {
-    const w = window as unknown as { __frames?: unknown[]; __debug?: { unitAnim(id: string): Record<string, unknown> | null; ownPosition(): { x: number; y: number } | null } };
+    const w = window as unknown as { __frames?: unknown[]; __debug?: { unitAnim(id: string): Record<string, unknown> | null; predictedPosition(): { x: number; y: number } | null } };
     const rec = (w.__frames = []);
     const tick = (t: number): void => {
       const a = w.__debug?.unitAnim(unit);
-      const p = w.__debug?.ownPosition();
-      if (a && p) rec.push({ t, role: a.role, clip: a.clip, timeScale: a.timeScale, action: a.action, actionClip: a.actionClip, actionTimeScale: a.actionTimeScale, x: p.x, y: p.y });
+      const p = w.__debug?.predictedPosition(); // the pose she is drawn at (the controller's speed comes from it), not the 20 Hz server state
+      if (a && p) rec.push({ t, role: a.role, clip: a.clip, timeScale: a.timeScale, action: a.action, actionClip: a.actionClip, actionTimeScale: a.actionTimeScale, blending: a.blending, x: p.x, y: p.y });
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -495,7 +510,7 @@ test.describe('Innae M8.2 animation fixes', () => {
     expect(r.every((f) => f.actionClip === 'Skill_01'), 'cast.R plays Skill_01').toBe(true);
   });
 
-  test('stopping: the walk stays at most half a cycle after she stops, then idle', async ({ page, isMobile }) => {
+  test('M8.3 stopping: idle within 2 frames of the last moved frame, never Walking after, the dead blend ends within its seconds', async ({ page, isMobile }, info) => {
     test.setTimeout(60_000);
     await joinAndWait(page, `?sandbox=1&hero=${INNAE}`);
     await waitSkinned(page, INNAE);
@@ -505,18 +520,65 @@ test.describe('Innae M8.2 animation fixes', () => {
     await page.waitForTimeout(600);
     await stop();
     await expect.poll(async () => (await anim(page))?.role, { timeout: 8_000 }).toBe('idle');
+    // The blend runs out: poll until the controller reports none.
+    await expect.poll(async () => (await anim(page))?.blending, { timeout: 5_000, message: 'the dead blend ended' }).toBeNull();
     const fs = await frames(page);
-    // The last frame she moved (her own position, predicted), and the first idle frame after it.
+    // The last frame she moved (her drawn, predicted position; its tail creeps by < 1e-3 per frame), and the frame of the
+    // final run -> idle switch (the stop; the walk's first frames may flicker through idle, those are not it).
     let lastMoved = 0;
     for (let i = 1; i < fs.length; i++) if (Math.hypot(fs[i]!.x - fs[i - 1]!.x, fs[i]!.y - fs[i - 1]!.y) > 1e-3) lastMoved = i;
-    const idle = fs.findIndex((f, i) => i > lastMoved && f.role === 'idle');
-    expect(idle, 'idle came after the walk').toBeGreaterThan(lastMoved);
-    const scale = fs[lastMoved]!.timeScale ?? 1;
-    const halfCycleS = WALK_CYCLE_S / 2 / Math.max(scale, HOLD_MIN_TIMESCALE);
-    const waitedS = (fs[idle]!.t - fs[lastMoved]!.t) / 1000;
-    console.log(`MEASURE stop wait: ${waitedS.toFixed(3)} s after the last moved frame (half cycle at timeScale ${scale.toFixed(2)} = ${halfCycleS.toFixed(3)} s)`);
-    expect(waitedS, 'walk held at most half a cycle (+ frame/prediction slack)').toBeLessThanOrEqual(halfCycleS + STOP_SLACK_S);
-    // While waiting she still plays the Walking clip, not a pop to another pose.
-    for (const f of fs.slice(lastMoved, idle)) expect(f.role === 'run' ? f.clip : WALK_CLIP).toBe(WALK_CLIP);
+    let sw = -1;
+    for (let i = 1; i < fs.length; i++) if (fs[i]!.role === 'idle' && (fs[i - 1]!.role === 'run' || fs[i - 1]!.role === 'walk')) sw = i;
+    expect(sw, 'a run -> idle switch was shown').toBeGreaterThan(0);
+    // Idle may even come a frame before the last >1e-3 step: below the standing speed the creeping tail already counts as standing.
+    const framesToIdle = sw - lastMoved;
+    const sinceMovedMs = fs[sw]!.t - fs[lastMoved]!.t;
+    expect(framesToIdle, `idle ${framesToIdle} frames (${sinceMovedMs.toFixed(0)} ms) after the last moved frame`).toBeLessThanOrEqual(STOP_IDLE_FRAMES);
+    // Never Walking after that (the old clip stops at once; the pose eases through the blender, not the clip).
+    for (const f of fs.slice(sw)) expect(f.clip, 'no Walking after the switch').not.toBe(WALK_CLIP);
+    // The blend: shown (< 1) on the switch frame, then null within `seconds` + one frame; it also lasts about its seconds (no early cut).
+    expect(fs[sw]!.blending != null && fs[sw]!.blending! < 1, 'a blend with progress < 1 on the switch frame').toBe(true);
+    const end = fs.findIndex((f, i) => i > sw && f.blending == null);
+    expect(end, 'the blend ended').toBeGreaterThan(sw);
+    const durationMs = fs[end]!.t - fs[sw]!.t;
+    const frameMs = fs[end]!.t - fs[end - 1]!.t;
+    const switchFrameMs = fs[sw]!.t - fs[sw - 1]!.t;
+    console.log(`MEASURE ${info.project.name} stop: idle ${framesToIdle} frame(s) / ${sinceMovedMs.toFixed(0)} ms after the last moved frame; blend ${durationMs.toFixed(0)} ms over ${end - sw} frames after the switch frame (data seconds ${BLEND_SECONDS})`);
+    expect(durationMs, 'blend duration vs its seconds + 1 frame').toBeLessThanOrEqual(BLEND_SECONDS * 1000 + frameMs);
+    expect(durationMs + switchFrameMs, 'the blend was not cut short').toBeGreaterThanOrEqual(BLEND_SECONDS * 1000 - frameMs);
+  });
+
+  test('M8.3 an attack ending and a cast each show a dead blend', async ({ page, isMobile }) => {
+    test.setTimeout(60_000);
+    await joinAndWait(page, `?sandbox=1&hero=${INNAE}`);
+    await waitSkinned(page, INNAE);
+    await recordFrames(page, await ownId(page));
+    // Cast Q (a full-length dash while idle).
+    const dir = await roomyDir(page);
+    const pre = (await ownPosition(page))!;
+    const q = (await page.getByTestId('ability-Q').boundingBox())!;
+    const qc = { x: q.x + q.width / 2, y: q.y + q.height / 2 };
+    if (isMobile) {
+      await touch(page, qc, { x: qc.x + 60 * dir, y: qc.y });
+      await endTouch(page);
+    } else {
+      const aim = (await screenPos(page, pre.x + 5 * dir, pre.y))!;
+      await page.mouse.move(aim.x, aim.y);
+      await page.keyboard.press('q');
+    }
+    await expect.poll(() => cooldownOf(page, 'Q'), { timeout: 5_000, message: 'Q went on cooldown' }).toBeGreaterThan(0);
+    await expect.poll(async () => blendingAfter(await frames(page), 'cast.Q'), { timeout: 3_000, message: 'a blend was shown from the cast on' }).toBe(true);
+    // Attack: swings on a post; after the swing the controller blends back.
+    const post = await spawnPost(page);
+    const at = (await screenPos(page, post.x, post.y))!;
+    if (isMobile) await touch(page, at, null);
+    else await page.mouse.click(at.x, at.y, { button: 'right' });
+    await expect.poll(async () => blendingAfter(await frames(page), 'attack'), { timeout: 10_000, message: 'a blend was shown from the attack on' }).toBe(true);
   });
 });
+
+/** True when some frame at or after the first frame showing action `key` has a dead blend running. */
+function blendingAfter(fs: Frame[], key: string): boolean {
+  const i = fs.findIndex((f) => f.action === key);
+  return i >= 0 && fs.slice(i).some((f) => f.blending != null);
+}

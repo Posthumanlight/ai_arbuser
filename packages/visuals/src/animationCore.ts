@@ -1,7 +1,10 @@
 import { TICK_RATE, type ActionKey, type AttackStyle, type CastableSlot, type ClipMeta, type ClipRole, type SkinnedVisual } from '@arena/shared';
 
-/** Crossfade between any two clips (rendering-animation.md, *draft*). */
-export const CROSSFADE_SECONDS = 0.1;
+/**
+ * Fade in/out of the upper-body action layer (rendering-animation.md, *draft*). Full-body switches do not fade: they
+ * dead-blend (`DeadBlender`, params from `blendFor`).
+ */
+export const UPPER_FADE_SECONDS = 0.1;
 /** Interpolated speeds at or below this (units/s) count as standing: snapshot jitter never twitches the legs. */
 export const STANDING_SPEED = 0.05;
 
@@ -51,6 +54,8 @@ export interface AnimDecision {
     readonly time: number;
     readonly timeScale: number;
     readonly layer: 'full' | 'upper';
+    /** The action's data row (its `blend` override, if any, is resolved by `blendFor`). */
+    readonly meta: ClipMeta;
   } | null;
 }
 
@@ -151,7 +156,7 @@ function activeAction(def: SkinnedVisual, durations: ReadonlyMap<string, number>
   if (elapsed < 0 || input.nowTick >= a.startTick + (playLength / timeScale) * TICK_RATE - END_EPSILON_TICKS) return null;
   // Full body when standing or dashing; upper body over the locomotion while moving, unless the clip is `full`.
   const layer = moving && !input.dash && meta.layer !== 'full' ? 'upper' : 'full';
-  return { key, seq: a.seq, clip, time: span[0] + elapsed * timeScale, timeScale, layer };
+  return { key, seq: a.seq, clip, time: span[0] + elapsed * timeScale, timeScale, layer, meta };
 }
 
 /**

@@ -221,6 +221,24 @@ describe('viewFactory (unit views: one ring batch, a placeholder or a skinned bo
     v.dispose();
   });
 
+  it('debugOf reports the dead blend progress: null with none, a number in 0..1 after a full-body switch (DEV `blending`)', async () => {
+    const scene = new Scene();
+    const v = views(scene, { load: () => Promise.resolve(template()) });
+    v.add('h', 'c1_innae', 'own');
+    await flush();
+    v.setPose('h', 1, 1, 0);
+    v.setAnim('h', idle());
+    v.update(0.016);
+    expect(v.debugOf('h')?.blending).toBeNull();
+    v.setAnim('h', idle({ dead: true, deadSinceTick: 0 }));
+    v.update(0.016);
+    const blending = v.debugOf('h')?.blending;
+    expect(blending).not.toBeNull();
+    expect(blending!).toBeGreaterThanOrEqual(0);
+    expect(blending!).toBeLessThan(1);
+    expect(v.debugOf('nope')).toBeNull();
+  });
+
   it('a dead skinned unit keeps its body (the death clip plays) but loses its ring; opacity fades its own material only', async () => {
     const scene = new Scene();
     const v = views(scene, { load: () => Promise.resolve(template()) });

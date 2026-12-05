@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ARENA_MAP } from '../maps/arena';
 import { buildRegistry } from '../registry';
 import { DUMMY_UNIT } from '../units/dummy';
-import { CHARACTER_VISUAL_ID, characterModelPath, VISUAL_DEFS, visualDef, type SkinnedVisual } from './index';
+import { CHARACTER_VISUAL_ID, DEFAULT_BLEND, blendFor, characterModelPath, VISUAL_DEFS, visualDef, type SkinnedVisual } from './index';
 import { INNAE_VISUAL } from './c1_innae';
 
 const build = (visuals: readonly unknown[], visual = 'c1_innae') =>
@@ -25,6 +25,25 @@ describe('VISUAL_DEFS', () => {
     expect(CHARACTER_VISUAL_ID.test('Innae')).toBe(false);
     expect(characterModelPath('c1_innae')).toBe('models/characters/c1_innae.glb');
     expect(INNAE_VISUAL.model).toBe(characterModelPath(INNAE_VISUAL.id));
+  });
+});
+
+describe('blendFor', () => {
+  const clipBlend = { seconds: 0.1, decayHalfLife: 0.03 };
+  const visualBlend = { seconds: 0.4, decayHalfLife: 0.1 };
+  const idle = INNAE_VISUAL.clips.idle!;
+
+  it('is the default when neither the visual nor the clip names one', () => {
+    expect(DEFAULT_BLEND).toEqual({ seconds: 0.25, decayHalfLife: 0.08 });
+    expect(blendFor(skinned({ blend: undefined }), idle)).toBe(DEFAULT_BLEND);
+    expect(blendFor(skinned({ blend: undefined }), undefined)).toBe(DEFAULT_BLEND);
+  });
+
+  it('prefers the clip override, then the visual', () => {
+    expect(blendFor(skinned({ blend: visualBlend }), idle)).toBe(visualBlend);
+    expect(blendFor(skinned({ blend: visualBlend }), undefined)).toBe(visualBlend);
+    expect(blendFor(skinned({ blend: visualBlend }), { ...idle, blend: clipBlend })).toBe(clipBlend);
+    expect(blendFor(skinned({ blend: undefined }), { ...idle, blend: clipBlend })).toBe(clipBlend);
   });
 });
 
@@ -81,16 +100,6 @@ describe('registry visual rules', () => {
     expect(() => build([withClips({ ...INNAE_VISUAL.clips, death: { ...INNAE_VISUAL.clips.death!, range: [0, 1] } })])).toThrow(/death.*range/);
   });
 
-  it('exitTimes: loop clips only, finite, non-negative and strictly ascending', () => {
-    const run = INNAE_VISUAL.clips.run!;
-    expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...run, exitTimes: [0.2, 0.7] } })])).not.toThrow();
-    expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...run, exitTimes: [0.7, 0.2] } })])).toThrow(/exitTimes/);
-    expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...run, exitTimes: [0.2, 0.2] } })])).toThrow(/exitTimes/);
-    expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...run, exitTimes: [-0.1] } })])).toThrow(/exitTimes/);
-    expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...run, exitTimes: [Number.NaN] } })])).toThrow(/exitTimes/);
-    expect(() => build([withClips({ ...INNAE_VISUAL.clips, hit: { ...INNAE_VISUAL.clips.hit!, exitTimes: [0.2] } })])).toThrow(/exitTimes.*loop/);
-  });
-
   it('rejects a maxTimeScale below 1', () => {
     expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...INNAE_VISUAL.clips.run!, maxTimeScale: 0.5 } })])).toThrow(/maxTimeScale/);
     expect(() => build([withClips({ ...INNAE_VISUAL.clips, run: { ...INNAE_VISUAL.clips.run!, maxTimeScale: 1 } })])).not.toThrow();
@@ -99,6 +108,24 @@ describe('registry visual rules', () => {
   it('rejects a hitTime that is not a finite non-negative number, and a bad scale', () => {
     expect(() => build([withClips({ ...INNAE_VISUAL.clips, attack: { ...INNAE_VISUAL.clips.attack!, hitTime: -1 } })])).toThrow(/hitTime/);
     expect(() => build([skinned({ scale: 0 })])).toThrow(/scale/);
+  });
+
+  it('rejects a blend with seconds outside (0, 1] or a decayHalfLife <= 0, on the visual and on a clip', () => {
+    const idle = INNAE_VISUAL.clips.idle!;
+    const onClip = (blend: unknown) => withClips({ ...INNAE_VISUAL.clips, idle: { ...idle, blend } });
+    for (const bad of [
+      { seconds: 0, decayHalfLife: 0.08 },
+      { seconds: 2, decayHalfLife: 0.08 },
+      { seconds: Number.NaN, decayHalfLife: 0.08 },
+      { seconds: 0.25, decayHalfLife: 0 },
+      { seconds: 0.25, decayHalfLife: -1 },
+    ]) {
+      const expected = bad.decayHalfLife <= 0 ? /blend\.decayHalfLife/ : /blend\.seconds/;
+      expect(() => build([skinned({ blend: bad })]), JSON.stringify(bad)).toThrow(expected);
+      expect(() => build([onClip(bad)]), JSON.stringify(bad)).toThrow(new RegExp(`clips\\.idle.*${expected.source}`));
+    }
+    expect(() => build([skinned({ blend: { seconds: 1, decayHalfLife: 0.08 } })])).not.toThrow();
+    expect(() => build([onClip({ seconds: 0.1, decayHalfLife: 0.02 })])).not.toThrow();
   });
 
   it('rejects a turnTime that is not positive, on either visual kind', () => {

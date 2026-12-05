@@ -16,12 +16,15 @@ export { INNAE_UNIT } from './data/heroes/innae';
 export { buildRegistry, type DataRegistry } from './data/registry';
 export {
   CHARACTER_VISUAL_ID,
+  DEFAULT_BLEND,
   DEFAULT_TURN_TIME,
   SKELETON_FAMILIES,
   VISUAL_DEFS,
+  blendFor,
   characterModelPath,
   visualDef,
   type ActionKey,
+  type BlendParams,
   type CastableSlot,
   type ClipMeta,
   type ClipRole,

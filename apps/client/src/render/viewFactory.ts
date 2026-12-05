@@ -20,6 +20,8 @@ export interface UnitAnimDebug {
   /** The playing action's clip (GLB name) and tempo, null with no action (M8.2). */
   readonly actionClip?: string | null;
   readonly actionTimeScale?: number | null;
+  /** The dead blend's progress 0..1, null when none runs (M8.3). */
+  readonly blending?: number | null;
 }
 
 export interface UnitViewsOptions {
@@ -132,7 +134,7 @@ export class UnitViews implements BodyViews {
     const kind = this.kindOf(id);
     if (kind !== 'skinned') return kind ? { kind } : null;
     const d = this.skinned.debugOf(id);
-    return { kind, role: d?.role ?? null, action: d?.action ?? null, clip: d?.clip ?? null, timeScale: d?.timeScale ?? null, actionClip: d?.actionClip ?? null, actionTimeScale: d?.actionTimeScale ?? null };
+    return { kind, role: d?.role ?? null, action: d?.action ?? null, clip: d?.clip ?? null, timeScale: d?.timeScale ?? null, actionClip: d?.actionClip ?? null, actionTimeScale: d?.actionTimeScale ?? null, blending: d?.blending ?? null };
   }
 
   /** Call once per frame before the poses: the frame time the facing smoothing steps by. */

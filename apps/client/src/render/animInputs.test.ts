@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ACTION_ATTACK, ACTION_CAST, ACTION_NONE, CASTABLE_SLOTS, TICK_RATE, type Vec2 } from '@arena/shared';
-import { AnimInputs, animTicks, LATE_DEATH_TICKS, type AnimUnit } from './animInputs';
+import { STANDING_SPEED } from '@arena/visuals';
+import { AnimInputs, animTicks, LATE_DEATH_TICKS, STAND_FRAMES, type AnimUnit } from './animInputs';
 import { PoseEventTracker } from './poseEvents';
 
 type Components = Record<string, Record<string, unknown> | undefined>;
@@ -44,6 +45,41 @@ describe('animTicks (the animation clock on the synced tick timeline)', () => {
 });
 
 describe('AnimInputs', () => {
+  it("the own hero's speed falls to the standing speed after STAND_FRAMES frames without movement (M8.3: the dead blend, not a smoothed tail, eases the stop); a slowdown is still smoothed", () => {
+    const a = new AnimInputs();
+    const own = unit(alive(), { x: 0, y: 0 }, 'own');
+    build(a, own, 10, 0, 0, true, 0.05);
+    let x = 0;
+    let s = 0;
+    for (let i = 0; i < 30; i++) {
+      x += 0.25;
+      s = build(a, own, 11 + i, x, 0, true, 0.05).speed;
+    }
+    expect(s).toBeCloseTo(5, 2);
+    // A slowdown to 2 u/s is smoothed (not instant)...
+    x += 0.1;
+    const slower = build(a, own, 50, x, 0, true, 0.05).speed;
+    expect(slower).toBeGreaterThan(2);
+    expect(slower).toBeLessThan(5);
+    // ...a stall of STAND_FRAMES - 1 frames keeps the smoothed speed (still running)...
+    expect(STAND_FRAMES).toBe(2);
+    expect(build(a, own, 51, x, 0, true, 0.05).speed).toBeGreaterThan(STANDING_SPEED);
+    // ...and the STAND_FRAMES-th frame in a row stands at once.
+    expect(build(a, own, 52, x, 0, true, 0.05).speed).toBeLessThanOrEqual(STANDING_SPEED);
+    expect(build(a, own, 53, x, 0, true, 0.05).speed).toBeLessThanOrEqual(STANDING_SPEED);
+  });
+
+  it('one stalled frame while walking (prediction jitter at the start of a walk) never reaches the standing speed', () => {
+    const a = new AnimInputs();
+    const own = unit(alive(), { x: 0, y: 0 }, 'own');
+    build(a, own, 10, 0, 0, true, 0.033);
+    let x = 0;
+    for (let i = 0; i < 12; i++) {
+      x += i % 4 === 3 ? 0 : 0.13; // every 4th frame the pose did not move
+      expect(build(a, own, 11 + i, x, 0, true, 0.033).speed, `frame ${i}`).toBeGreaterThan(i === 0 ? 0 : STANDING_SPEED);
+    }
+  });
+
   it("the own hero's speed comes from the predicted pose delta (smoothed), others' from InterpolationBuffer.velocity()", () => {
     const a = new AnimInputs();
     // The own hero ignores its interpolation buffer (velocity 100) and reads the per-frame predicted delta.

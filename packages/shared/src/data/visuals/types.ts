@@ -14,6 +14,16 @@ export type ClipRole = 'idle' | 'run' | 'walk' | 'attack' | 'hit' | 'death' | 'v
  */
 export type ActionKey = 'attack' | `attack.${AttackStyle}` | 'cast' | `cast.${CastableSlot}`;
 
+/**
+ * A dead blend (M8.3): at a full-body switch the old clip stops at once; its last output pose coasts on with
+ * per-bone velocity that decays by half every `decayHalfLife` seconds, and is eased (smoothstep) into the new clip
+ * over `seconds`. Registry: `0 < seconds <= 1`, `decayHalfLife > 0`.
+ */
+export interface BlendParams {
+  readonly seconds: number;
+  readonly decayHalfLife: number;
+}
+
 /** How a clip is played; every time is in seconds of the source clip. All values are data (balance of the look). */
 export interface ClipMeta {
   /** Clip name inside the shared clip pack / model GLB. */
@@ -39,16 +49,12 @@ export interface ClipMeta {
   readonly speed?: number;
   /** Locomotion roles only: cap on the `speed / clip speed` time scale (>= 1), so a fast unit never plays a blur. */
   readonly maxTimeScale?: number;
-  /**
-   * Loop clips only: seconds of the source clip where the pose is neutral (legs passing). A stopping unit keeps playing
-   * the clip to the next of these (at most half a cycle) before crossfading to idle. Omitted: detected from the feet.
-   * Ascending, each inside the clip (checked by the asset pipeline, which knows the length).
-   */
-  readonly exitTimes?: readonly number[];
   /** Alternative clips cycled per use (basic attacks); `clip` is the first. */
   readonly variants?: readonly string[];
   /** `hitTime` per variant clip name, for variants whose blow lands at another second than `hitTime`. */
   readonly variantHitTimes?: Readonly<Record<string, number>>;
+  /** Dead blend used when switching INTO this clip; overrides the visual's `blend` (resolved by `blendFor`). */
+  readonly blend?: BlendParams;
 }
 
 /** Grey-box look: the instanced figurine tinted `body` (sRGB hex). */
@@ -80,6 +86,8 @@ export interface SkinnedVisual {
   readonly placeholderBody: number;
   /** Optional: fraction of the unit's moveSpeed below which `walk` replaces `run` (e.g. 0.4 = 40%). Absent = one locomotion clip (`run`) scaled to the ground speed. */
   readonly walkBelow?: number;
+  /** Dead blend for this visual's full-body switches; absent = `DEFAULT_BLEND`. A clip's own `blend` wins (`blendFor`). */
+  readonly blend?: BlendParams;
   readonly clips: Partial<Record<ClipRole, ClipMeta>>;
   readonly actions: Partial<Record<ActionKey, ClipMeta>>;
 }

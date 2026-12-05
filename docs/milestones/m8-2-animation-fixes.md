@@ -1,5 +1,7 @@
 # M8.2 — Innae animation fixes: Q/E/R clips, Q cancels orders, neutral stop
 
+> **Superseded by M8.3:** the neutral stop described below (exit times, `exitTimes`, the held walk, the stop-hold assertions) was removed. A unit that stops now switches to idle in the same frame and the pose eases through a dead blend ([m8-3-dead-blending.md](m8-3-dead-blending.md)). The rest of M8.2 stands.
+
 Status: done (after M8.1). The map is M9, PvP M10.
 
 ## Goal

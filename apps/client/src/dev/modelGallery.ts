@@ -13,9 +13,9 @@ import {
   WebGLRenderer,
   type AnimationAction,
 } from 'three';
-import { SKELETON_FAMILIES, UNIT_DEFS, type SkinnedVisual } from '@arena/shared';
-import { AnimationController, findNeutralTimes, groundTimeScale, instantiate, loadUnitModel, naturalGroundSpeed, type AnimInput, type UnitModel, type UnitModelTemplate } from '@arena/visuals';
-import { GALLERY_STEP_SECONDS, advanceWindow, crossedHit, exitMarks, galleryEntries, playWindow, skinnedVisuals, stepWindow, type GalleryEntry } from './galleryModel';
+import { UNIT_DEFS, blendFor, type BlendParams, type SkinnedVisual } from '@arena/shared';
+import { AnimationController, groundTimeScale, instantiate, loadUnitModel, naturalGroundSpeed, type AnimInput, type UnitModel, type UnitModelTemplate } from '@arena/visuals';
+import { GALLERY_STEP_SECONDS, advanceWindow, blendLine, crossedHit, galleryEntries, playWindow, skinnedVisuals, stepWindow, withBlendOverride, type GalleryEntry } from './galleryModel';
 
 /**
  * Dev-only model gallery (serve mode only, apps/client/dev/models.html; not part of `vite build`). Plays every clip
@@ -26,6 +26,8 @@ import { GALLERY_STEP_SECONDS, advanceWindow, crossedHit, exitMarks, galleryEntr
 
 const HOLD_AT_END_SECONDS = 0.4;
 const ARROW_LENGTH = 1.6;
+/** "Stop now" with no walk running first walks this long (preview seconds), so there is a stride to stop. */
+const STOP_WARMUP_SECONDS = 0.7;
 
 const view = document.getElementById('view')!;
 const panel = document.getElementById('panel')!;
@@ -55,17 +57,30 @@ let cameraYaw = 0.6;
 let visual: SkinnedVisual | null = null;
 let paused = false;
 /**
- * The stop preview: the real AnimationController walking (speed > 0) and, after "Stop now", stopping (speed 0) so it
- * continues to the next exit time and crossfades to idle exactly as in game (waitToExit lives in the controller).
+ * The stop preview: the real AnimationController walking (speed > 0) and, after "Stop now", stopping (speed 0): it
+ * switches to idle in that frame and dead-blends into it exactly as in game (the blend lives in the controller).
  */
-let preview: { ctl: AnimationController; moving: boolean; clip: string } | null = null;
+let preview: { ctl: AnimationController; moving: boolean; clip: string; stopIn: number | null } | null = null;
+/** The sliders' values (M8.3): they override the visual's blend (and its clips') for the preview, live, through `withBlendOverride`. */
+let blendParams: BlendParams = { seconds: 0, decayHalfLife: 0 };
 /** `?count=N` shows N copies in a grid (all running), to measure draw calls and fps of a crowd of one skinned visual. */
 const COUNT = Math.max(1, Math.min(48, Number(new URLSearchParams(location.search).get('count')) || 1));
-const crowd: { model: UnitModel; mixer: AnimationMixer }[] = [];
+/**
+ * `?ctl=1` drives each crowd member with a real AnimationController (own dead blender) that alternates walking and
+ * standing every CROWD_CYCLE_SECONDS, so the dead-blend cost per unit shows in `__galleryStats`: `ctlMs` is the animation time per frame of
+ * the whole crowd (controllers, or bare mixers without `?ctl=1`), `blending` how many members are mid-blend.
+ */
+const CROWD_CONTROLLERS = new URLSearchParams(location.search).get('ctl') === '1';
+const CROWD_CYCLE_SECONDS = 0.8;
+const crowd: { model: UnitModel; mixer: AnimationMixer; ctl: AnimationController | null }[] = [];
+let ctlMsSum = 0;
+let ctlFrames = 0;
+let ctlMsAvg = 0;
+let crowdClock = 0;
 let frames = 0;
 let framesSince = performance.now();
 let fpsNow = 0;
-(window as unknown as { __galleryStats: () => unknown }).__galleryStats = () => ({ models: crowd.length + (model ? 1 : 0), calls: renderer.info.render.calls, fps: fpsNow });
+(window as unknown as { __galleryStats: () => unknown }).__galleryStats = () => ({ models: crowd.length + (model ? 1 : 0), calls: renderer.info.render.calls, fps: fpsNow, ctlMs: ctlMsAvg, blending: crowd.filter((c) => c.ctl?.debug.blending != null).length });
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -78,6 +93,7 @@ const info = el('div', { id: 'info', 'data-testid': 'gallery-info' });
 const loco = el('div', { id: 'loco', 'data-testid': 'gallery-locomotion' });
 const clockTime = el('div', { id: 'clocktime', 'data-testid': 'gallery-time' });
 const stopState = el('div', { id: 'stopstate', 'data-testid': 'gallery-stop-state' });
+const blendLineEl = el('pre', { id: 'blendline', 'data-testid': 'gallery-blend-line' });
 const scrub = el('div', { id: 'scrub' });
 const rangeBand = el('div', { class: 'range' });
 const hitMark = el('div', { class: 'hit', 'data-testid': 'gallery-hit-marker' });
@@ -85,7 +101,9 @@ const head = el('div', { class: 'head' });
 scrub.append(rangeBand, hitMark, head);
 
 function setVisual(def: SkinnedVisual): void {
+  dropPreview();
   visual = def;
+  blendParams = { ...blendFor(def, undefined) };
   panel.replaceChildren();
   panel.append(el('h1', {}, 'Model gallery (dev)'));
   const select = el('select', { 'data-testid': 'gallery-visual' });
@@ -151,12 +169,30 @@ function setVisual(def: SkinnedVisual): void {
   mk('+1 frame', 'gallery-step-fwd', () => stepBy(GALLERY_STEP_SECONDS));
   mk('Walk (controller)', 'gallery-preview-walk', () => startPreview(true));
   mk('Stop now', 'gallery-stop-now', () => startPreview(false));
+  const blendBox = el('div', { class: 'row' });
+  const slideBlend = (label: string, testid: string, key: keyof BlendParams, min: string, max: string): HTMLElement => {
+    const wrap = el('label', { class: 'opt' }, label);
+    const input = el('input', { type: 'range', min, max, step: '0.01', value: String(blendParams[key]), 'data-testid': testid });
+    const text = el('span', {}, blendParams[key].toFixed(2));
+    input.oninput = () => {
+      blendParams = { ...blendParams, [key]: Number(input.value) };
+      text.textContent = Number(input.value).toFixed(2);
+      blendLineEl.textContent = blendLine(blendParams);
+    };
+    wrap.append(input, text);
+    return wrap;
+  };
+  blendBox.append(slideBlend('blend seconds', 'gallery-blend-seconds', 'seconds', '0.05', '1'), slideBlend('decay half-life', 'gallery-blend-decay', 'decayHalfLife', '0.01', '0.3'));
+  blendLineEl.textContent = blendLine(blendParams);
   panel.append(
     speedLabel,
     fullLabel,
     yawLabel,
     transport,
-    el('h2', {}, 'Clip time (blue = range, yellow = hitTime, green = detected neutral, orange = data exitTimes)'),
+    el('h2', {}, 'Dead blend (M8.3; sliders override this visual live, copy the line into its data)'),
+    blendBox,
+    blendLineEl,
+    el('h2', {}, 'Clip time (blue = range, yellow = hitTime)'),
     clockTime,
     scrub,
     stopState,
@@ -176,11 +212,12 @@ async function loadModel(def: SkinnedVisual): Promise<void> {
   }
   action = null;
   current = null;
-  preview = null;
+  dropPreview();
   model = instantiate(template);
   scene.add(model.root);
   mixer = new AnimationMixer(model.root);
   for (const c of crowd.splice(0)) {
+    c.ctl?.dispose();
     scene.remove(c.model.root);
     c.model.dispose();
   }
@@ -189,9 +226,10 @@ async function loadModel(def: SkinnedVisual): Promise<void> {
     const m = instantiate(template);
     m.root.position.set((i % 6) * 1.4 - 3.5, 0, -Math.floor(i / 6) * 1.4 - 1.4);
     const mx = new AnimationMixer(m.root);
-    mx.clipAction(run).play();
+    const ctl = CROWD_CONTROLLERS ? new AnimationController(m, def, mx) : null;
+    if (!ctl) mx.clipAction(run).play();
     scene.add(m.root);
-    crowd.push({ model: m, mixer: mx });
+    crowd.push({ model: m, mixer: mx, ctl });
   }
   info.textContent = `${def.id}: scale ${def.scale}, yawOffset ${def.yawOffset.toFixed(3)} rad, height ${template.height.toFixed(2)} u\nClips in GLB: ${[...template.clips.keys()].join(', ')}`;
   loco.textContent = locomotionReport(def, template);
@@ -229,54 +267,40 @@ function locomotionMeta(def: SkinnedVisual) {
   return def.clips.run ?? def.clips.walk;
 }
 
-/** Neutral-time marks on the timeline of a looping clip: detected from the feet (green) and the data `exitTimes` (orange). */
-function drawExitMarks(entry: GalleryEntry, duration: number): void {
-  for (const m of scrub.querySelectorAll('.exit')) m.remove();
-  if (!model || !visual || !entry.loop) return;
-  const detected = findNeutralTimes(model.template.scene, model.template.clips.get(entry.clip)!, SKELETON_FAMILIES[visual.family].feet);
-  const data = Object.values(visual.clips).find((m) => m.clip === entry.clip)?.exitTimes;
-  const marks = exitMarks(detected, data, duration);
-  const add = (times: number[], cls: string): void => {
-    for (const t of times) {
-      const mark = el('div', { class: cls, title: t.toFixed(3) });
-      mark.style.left = `${(t / duration) * 100}%`;
-      scrub.append(mark);
-    }
-  };
-  add(marks.detected, 'exit');
-  add(marks.data, 'exit data');
-  const fmt = (ts: number[]): string => (ts.length ? ts.map((t) => t.toFixed(3)).join(', ') : '-');
-  stopState.dataset.detected = marks.detected.map((t) => t.toFixed(3)).join(',');
-  stopState.textContent = `neutral times (s): detected ${fmt(marks.detected)}  data ${fmt(marks.data)}\ncopy into the data as exitTimes: [${marks.detected.map((t) => t.toFixed(3)).join(', ')}]`;
-}
-
 function previewInput(moving: boolean): AnimInput {
   const meta = visual ? locomotionMeta(visual) : undefined;
   const speed = moving ? (meta?.speed ?? 1) * timeScale : 0;
   return { nowTick: 0, speed, moveSpeed: meta?.speed ?? 1, dead: false, action: null, dash: null, hurt: false };
 }
 
-/** Starts (or switches) the real-controller preview: walking, or stopping from a walk (the deferred crossfade to idle). */
+/** Starts (or switches) the real-controller preview: walking, or stopping from a walk (idle at once, dead-blended). */
 function startPreview(moving: boolean): void {
   if (!model || !mixer || !visual) return;
   const meta = locomotionMeta(visual);
   if (!meta) return;
+  for (const b of panel.querySelectorAll('button.on')) b.classList.remove('on'); // no clip button stays lit while the preview runs
   if (!preview) {
     mixer.stopAllAction();
-    preview = { ctl: new AnimationController(model, visual, mixer), moving: true, clip: meta.clip };
+    preview = { ctl: new AnimationController(model, withBlendOverride(visual, () => blendParams), mixer), moving: true, clip: meta.clip, stopIn: moving ? null : STOP_WARMUP_SECONDS };
     current = null;
     action = null;
-    for (const m of scrub.querySelectorAll('.exit')) m.remove();
-    const clip = model.template.clips.get(meta.clip);
-    if (clip) drawExitMarks({ ...galleryEntries(visual).find((e) => e.clip === meta.clip)!, loop: true }, clip.duration);
+  } else if (moving) {
+    preview.moving = true;
+    preview.stopIn = null;
+  } else if (preview.moving) {
+    preview.moving = false;
+    preview.stopIn = null;
   }
-  preview.moving = moving;
   document.body.dataset.galleryPlaying = moving ? 'preview:walk' : 'preview:stop';
 }
 
 /** One preview frame through the controller; the readout shows the walk's clip time and what the controller is playing. */
 function stepPreview(dt: number): void {
   if (!preview) return;
+  if (preview.stopIn !== null && (preview.stopIn -= dt) <= 0) {
+    preview.moving = false;
+    preview.stopIn = null;
+  }
   preview.ctl.update(previewInput(preview.moving), dt);
   const clip = model?.template.clips.get(preview.clip);
   const a = clip && mixer ? mixer.clipAction(clip) : null;
@@ -285,6 +309,13 @@ function stepPreview(dt: number): void {
   const d = preview.ctl.debug;
   clockTime.textContent = `controller: ${d.role ?? '-'} (${d.clip ?? '-'})  walk clip time ${a ? (a.time % dur).toFixed(3) : '-'} / ${dur.toFixed(3)} s`;
   clockTime.dataset.role = d.role ?? '';
+  stopState.textContent = `dead blend: ${d.blending === null ? '-' : `${Math.round(d.blending * 100)} %`}`;
+}
+
+/** Disposes the preview controller (mid-blend too) and forgets it; the next preview or clip starts clean. */
+function dropPreview(): void {
+  preview?.ctl.dispose();
+  preview = null;
 }
 
 /** Pause + step: one frame of clip time (or of the preview) either way. */
@@ -314,8 +345,8 @@ function play(entry: GalleryEntry): void {
     info.textContent = `clip "${entry.clip}" is not in the GLB`;
     return;
   }
+  dropPreview();
   mixer.stopAllAction();
-  preview = null;
   stopState.textContent = '';
   action = mixer.clipAction(clip);
   const win = fullClip ? playWindow(undefined, clip.duration) : playWindow(entry.range, clip.duration);
@@ -331,7 +362,6 @@ function play(entry: GalleryEntry): void {
   rangeBand.style.width = `${((win[1] - win[0]) / clip.duration) * 100}%`;
   hitMark.style.display = entry.hitTime === undefined ? 'none' : 'block';
   if (entry.hitTime !== undefined) hitMark.style.left = pct(entry.hitTime);
-  drawExitMarks(entry, clip.duration);
   info.dataset.clip = clip.name;
   info.textContent =
     `${entry.id}\nclip ${entry.clip}  (${clip.duration.toFixed(2)} s)\nwindow ${win[0].toFixed(2)} .. ${win[1].toFixed(2)} s\n` +
@@ -366,10 +396,23 @@ function frame(now: number): void {
     showClock();
     mixer.update(0);
   }
-  for (const c of crowd) c.mixer.update(dt);
+  crowdClock += dt;
+  const t0 = performance.now();
+  for (const c of crowd) {
+    if (c.ctl && visual) {
+      const meta = locomotionMeta(visual);
+      const walking = Math.floor(crowdClock / CROWD_CYCLE_SECONDS) % 2 === 0;
+      c.ctl.update({ nowTick: 0, speed: walking ? (meta?.speed ?? 1) : 0, moveSpeed: meta?.speed ?? 1, dead: false, action: null, dash: null, hurt: false }, dt);
+    } else c.mixer.update(dt);
+  }
+  ctlMsSum += performance.now() - t0;
+  ctlFrames++;
   frames++;
   if (now - framesSince >= 1000) {
     fpsNow = (frames * 1000) / (now - framesSince);
+    ctlMsAvg = ctlFrames > 0 ? ctlMsSum / ctlFrames : 0;
+    ctlMsSum = 0;
+    ctlFrames = 0;
     frames = 0;
     framesSince = now;
   }

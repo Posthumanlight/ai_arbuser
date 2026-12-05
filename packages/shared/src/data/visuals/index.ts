@@ -1,5 +1,16 @@
 import { INNAE_VISUAL } from './c1_innae';
-import type { PlaceholderVisual, VisualDef } from './types';
+import type { BlendParams, ClipMeta, PlaceholderVisual, SkinnedVisual, VisualDef } from './types';
+
+/**
+ * Dead-blend defaults for every full-body switch (M8.3). DRAFT, tuned in the clip gallery: a quarter-second eased
+ * blend, and a frozen pose whose bone velocity halves every 80 ms (it coasts at most `v·0.08/ln2` ≈ 0.115·v).
+ */
+export const DEFAULT_BLEND: BlendParams = { seconds: 0.25, decayHalfLife: 0.08 };
+
+/** The one resolution of blend params for a switch into `meta`: the clip's override, else the visual's, else `DEFAULT_BLEND`. */
+export function blendFor(def: SkinnedVisual, meta: ClipMeta | undefined): BlendParams {
+  return meta?.blend ?? def.blend ?? DEFAULT_BLEND;
+}
 
 /** Grey-box looks (the instanced figurine), one per placeholder visual id units use. */
 const PLACEHOLDER_VISUALS: readonly PlaceholderVisual[] = [
